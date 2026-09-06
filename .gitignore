@@ -1,0 +1,10 @@
+bin/
+obj/
+pia-output/
+*.user
+.vs/
+
+# Claude Code development-only files — not part of the shipped product
+CLAUDE.md
+Skill.md
+.claude_recovery/

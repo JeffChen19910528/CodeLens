@@ -1,0 +1,23 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Pia.AI/Pia.AI.csproj" />
+    <Project Path="src/Pia.AI.OpenAi/Pia.AI.OpenAi.csproj" />
+    <Project Path="src/Pia.Analysis.Graph/Pia.Analysis.Graph.csproj" />
+    <Project Path="src/Pia.Analysis.Knowledge/Pia.Analysis.Knowledge.csproj" />
+    <Project Path="src/Pia.Analyzers.CSharp/Pia.Analyzers.CSharp.csproj" />
+    <Project Path="src/Pia.Analyzers.Sql/Pia.Analyzers.Sql.csproj" />
+    <Project Path="src/Pia.Cli/Pia.Cli.csproj" />
+    <Project Path="src/Pia.Core/Pia.Core.csproj" />
+    <Project Path="src/Pia.Scanner/Pia.Scanner.csproj" />
+  </Folder>
+  <Folder Name="/test/">
+    <Project Path="test/Pia.AI.Tests/Pia.AI.Tests.csproj" />
+    <Project Path="test/Pia.AI.OpenAi.Tests/Pia.AI.OpenAi.Tests.csproj" />
+    <Project Path="test/Pia.Cli.Tests/Pia.Cli.Tests.csproj" />
+    <Project Path="test/Pia.Analysis.Graph.Tests/Pia.Analysis.Graph.Tests.csproj" />
+    <Project Path="test/Pia.Analysis.Knowledge.Tests/Pia.Analysis.Knowledge.Tests.csproj" />
+    <Project Path="test/Pia.Analyzers.CSharp.Tests/Pia.Analyzers.CSharp.Tests.csproj" />
+    <Project Path="test/Pia.Analyzers.Sql.Tests/Pia.Analyzers.Sql.Tests.csproj" />
+    <Project Path="test/Pia.Scanner.Tests/Pia.Scanner.Tests.csproj" />
+  </Folder>
+</Solution>

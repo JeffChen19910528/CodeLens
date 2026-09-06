@@ -1,0 +1,15 @@
+<Project>
+
+  <!--
+    Single, repository-wide version source (Phase 8-10). Every project inherits this via MSBuild's
+    implicit Directory.Build.props import — do not add a <Version>/<AssemblyVersion> override in an
+    individual .csproj, which would create a second, competing version source.
+  -->
+  <PropertyGroup>
+    <Version>1.0.0</Version>
+    <AssemblyVersion>1.0.0.0</AssemblyVersion>
+    <FileVersion>1.0.0.0</FileVersion>
+    <Product>PIA (Project Insight Analyzer)</Product>
+  </PropertyGroup>
+
+</Project>

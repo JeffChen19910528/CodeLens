@@ -16,7 +16,11 @@ public class CliSmokeTests
     private static readonly string CliDllPath = FindCliDll();
     private static readonly string RepoRoot = FindRepoRoot();
 
-    private static (int ExitCode, string StdOut, string StdErr) Run(params string[] args)
+    private static (int ExitCode, string StdOut, string StdErr) Run(params string[] args) =>
+        Run(env: null, args);
+
+    private static (int ExitCode, string StdOut, string StdErr) Run(
+        IReadOnlyDictionary<string, string>? env, params string[] args)
     {
         var psi = new ProcessStartInfo("dotnet")
         {
@@ -24,11 +28,24 @@ public class CliSmokeTests
             RedirectStandardError = true,
             UseShellExecute = false,
             WorkingDirectory = RepoRoot,
+            // The CLI explicitly writes UTF-8 (Program.cs sets Console.OutputEncoding) so this
+            // harness must decode with the same encoding, or a non-ASCII (e.g. zh-TW) message
+            // read back here would be garbled even though the child process wrote it correctly.
+            StandardOutputEncoding = System.Text.Encoding.UTF8,
+            StandardErrorEncoding = System.Text.Encoding.UTF8,
         };
         psi.ArgumentList.Add(CliDllPath);
         foreach (var arg in args)
         {
             psi.ArgumentList.Add(arg);
+        }
+
+        if (env is not null)
+        {
+            foreach (var (key, value) in env)
+            {
+                psi.Environment[key] = value;
+            }
         }
 
         using var process = Process.Start(psi)!;
@@ -70,6 +87,40 @@ public class CliSmokeTests
 
         Assert.Equal(0, exitCode);
         Assert.Matches(@"^pia \d+\.\d+\.\d+\r?\n$", stdOut);
+    }
+
+    [Fact]
+    public void DefaultLocale_HelpAndErrors_StayEnglish()
+    {
+        var (_, stdOut, _) = Run("--help");
+        Assert.Contains("Quick start", stdOut);
+
+        var (_, _, stdErr) = Run("frobnicate");
+        Assert.Contains("Unknown command", stdErr);
+    }
+
+    [Fact]
+    public void PiaLangZhTw_LocalizesHelpAndTopLevelErrors_ToTraditionalChinese()
+    {
+        var env = new Dictionary<string, string> { ["PIA_LANG"] = "zh-TW" };
+
+        var (helpExit, helpOut, _) = Run(env, "--help");
+        Assert.Equal(0, helpExit);
+        Assert.Contains("快速開始", helpOut);
+        Assert.Contains("pia package", helpOut); // command syntax itself stays English
+
+        var (unknownExit, _, unknownErr) = Run(env, "frobnicate");
+        Assert.Equal(1, unknownExit);
+        Assert.Contains("未知的指令", unknownErr);
+
+        var (versionExit, versionOut, _) = Run(env, "--version");
+        Assert.Equal(0, versionExit);
+        Assert.Contains("pia", versionOut);
+        Assert.Matches(@"\d+\.\d+\.\d+", versionOut);
+
+        var (pathExit, _, pathErr) = Run(env, "analyze", "C:/this/path/does/not/exist/anywhere");
+        Assert.Equal(1, pathExit);
+        Assert.Contains("找不到", pathErr);
     }
 
     [Fact]

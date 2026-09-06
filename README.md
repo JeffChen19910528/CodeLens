@@ -2,6 +2,8 @@
 
 **Version 1.0.0**
 
+English | [繁體中文](README.zh-TW.md)
+
 PIA is a command-line tool that performs evidence-based static analysis of a C#/SQL codebase and
 generates traceable documentation from it: Software Architecture, Software Design, Business Flow,
 Use Case, Business Rules, Sequence Diagrams, an Entity Relationship Diagram, and Activity Diagrams.
@@ -65,6 +67,11 @@ needed, and lower-level commands (`pia scan`, `pia analyze`, `pia graph`, `pia s
 `pia understand`, `pia explain`, `pia ask`) expose the intermediate pipeline stages for debugging or
 partial use. Every documentation command accepts `--format text|json` (default `text`) and
 `--output <dir>`.
+
+Set `PIA_LANG=zh-TW` to show the CLI's help text and top-level error/warning messages (unknown
+command, missing argument, invalid path/format) in Traditional Chinese; command names and flag
+syntax always stay in English. Analysis report bodies (scan/analyze summaries and every
+Documentation generator's output) are English-only regardless of `PIA_LANG`.
 
 ## Output layout
 

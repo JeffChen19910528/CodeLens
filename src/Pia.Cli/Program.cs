@@ -84,13 +84,13 @@ catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or A
 {
     // A filesystem/argument-shaped failure (invalid output path, permission denied, a malformed
     // drive/UNC path, etc.) is a user-actionable error, never a raw stack trace — Phase 7-6 §10.
-    Console.Error.WriteLine($"Error: {ex.Message}");
+    Console.Error.WriteLine(Localization.Error(ex.Message));
     return 1;
 }
 
 int Unknown(string cmd)
 {
-    Console.Error.WriteLine($"Unknown command: {cmd}");
+    Console.Error.WriteLine(Localization.UnknownCommand(cmd));
     PrintUsage();
     return 1;
 }
@@ -105,7 +105,7 @@ int PrintVersion()
 {
     var version = System.Reflection.Assembly.GetExecutingAssembly()
         .GetName().Version?.ToString(3) ?? "unknown";
-    Console.WriteLine($"pia {version}");
+    Console.WriteLine(Localization.Version(version));
     return 0;
 }
 
@@ -117,7 +117,7 @@ IAIProvider CreateProvider(Func<AIRequest, string> offlineResponder)
     var configured = AiProviderFactory.TryCreateConfiguredProvider(out var warning);
     if (warning is not null)
     {
-        Console.Error.WriteLine($"Warning: {warning}");
+        Console.Error.WriteLine(Localization.Warning(warning));
     }
 
     return configured ?? new MockAIProvider(offlineResponder);
@@ -125,18 +125,42 @@ IAIProvider CreateProvider(Func<AIRequest, string> offlineResponder)
 
 void PrintUsage()
 {
-    Console.WriteLine("PIA (Project Insight Analyzer) - evidence-based static analysis & documentation.");
-    Console.WriteLine();
-    Console.WriteLine("Quick start: analyze an unfamiliar project and generate its complete");
-    Console.WriteLine("documentation package (Software Architecture, Software Design, Business Flow,");
-    Console.WriteLine("Use Case, Business Rules, Sequence Diagrams, ERD, Activity Diagrams) in one step:");
-    Console.WriteLine();
-    Console.WriteLine("    pia package <projectPath> --output <outputDir>");
-    Console.WriteLine();
-    Console.WriteLine("The result is written to <outputDir>/analysis/documentation-package.{txt,json}.");
-    Console.WriteLine("Every command below also accepts --format text|json (default text) and can be");
-    Console.WriteLine("run individually if only one artifact is needed.");
-    Console.WriteLine();
+    if (Localization.IsChinese)
+    {
+        Console.WriteLine("PIA（Project Insight Analyzer）— 以證據為基礎的靜態分析與文件產生工具。");
+        Console.WriteLine();
+        Console.WriteLine("快速開始：分析一個不熟悉的專案，並一次產生完整文件套件");
+        Console.WriteLine("（軟體架構、軟體設計、業務流程、使用案例、業務規則、循序圖、ERD、活動圖）：");
+        Console.WriteLine();
+        Console.WriteLine("    pia package <projectPath> --output <outputDir>");
+        Console.WriteLine();
+        Console.WriteLine("結果會寫入 <outputDir>/analysis/documentation-package.{txt,json}。");
+        Console.WriteLine("下方每個指令都支援 --format text|json（預設 text），");
+        Console.WriteLine("若只需要單一文件，也可以個別執行。");
+        Console.WriteLine();
+        Console.WriteLine("（提示：設定環境變數 PIA_LANG=zh-TW 可切換此說明文字為繁體中文；");
+        Console.WriteLine("指令名稱與參數語法本身維持英文，因為它們是實際輸入到終端機的指令。）");
+        Console.WriteLine();
+    }
+    else
+    {
+        Console.WriteLine("PIA (Project Insight Analyzer) - evidence-based static analysis & documentation.");
+        Console.WriteLine();
+        Console.WriteLine("Quick start: analyze an unfamiliar project and generate its complete");
+        Console.WriteLine("documentation package (Software Architecture, Software Design, Business Flow,");
+        Console.WriteLine("Use Case, Business Rules, Sequence Diagrams, ERD, Activity Diagrams) in one step:");
+        Console.WriteLine();
+        Console.WriteLine("    pia package <projectPath> --output <outputDir>");
+        Console.WriteLine();
+        Console.WriteLine("The result is written to <outputDir>/analysis/documentation-package.{txt,json}.");
+        Console.WriteLine("Every command below also accepts --format text|json (default text) and can be");
+        Console.WriteLine("run individually if only one artifact is needed.");
+        Console.WriteLine();
+        Console.WriteLine("(Tip: set PIA_LANG=zh-TW to show this help text in Traditional Chinese;");
+        Console.WriteLine("command names and flag syntax below always stay in English.)");
+        Console.WriteLine();
+    }
+
     Console.WriteLine("Usage: pia scan <projectPath> [--output <outputDir>]");
     Console.WriteLine("       pia analyze <projectPath> [--output <outputDir>]");
     Console.WriteLine("       pia graph <projectPath> [--output <outputDir>]");
@@ -248,7 +272,7 @@ int RunContext(string[] contextArgs)
     // shell/caller is responsible for quoting an id containing spaces or parentheses).
     if (contextArgs.Length < 2)
     {
-        Console.Error.WriteLine("Missing <projectPath> or <targetNodeId> argument.");
+        Console.Error.WriteLine(Localization.MissingArgument("<projectPath> or <targetNodeId>"));
         PrintUsage();
         return 1;
     }
@@ -298,7 +322,7 @@ int RunExplain(string[] explainArgs)
     // (the shell/caller is responsible for quoting a target containing spaces or parentheses).
     if (explainArgs.Length < 2)
     {
-        Console.Error.WriteLine("Missing <projectPath> or <target> argument.");
+        Console.Error.WriteLine(Localization.MissingArgument("<projectPath> or <target>"));
         PrintUsage();
         return 1;
     }
@@ -321,14 +345,14 @@ int RunExplain(string[] explainArgs)
 
     if (format is not ("text" or "json"))
     {
-        Console.Error.WriteLine($"Invalid --format value: '{format}'. Expected 'text' or 'json'.");
+        Console.Error.WriteLine(Localization.InvalidFormat(format));
         return 1;
     }
 
     var projectPath = explainArgs[0];
     if (!Directory.Exists(projectPath))
     {
-        Console.Error.WriteLine($"Project path not found: {projectPath}");
+        Console.Error.WriteLine(Localization.ProjectPathNotFound(projectPath));
         return 1;
     }
 
@@ -372,7 +396,7 @@ int RunAsk(string[] askArgs)
     // argument (the shell/caller is responsible for quoting it).
     if (askArgs.Length < 2)
     {
-        Console.Error.WriteLine("Missing <projectPath> or <question> argument.");
+        Console.Error.WriteLine(Localization.MissingArgument("<projectPath> or <question>"));
         PrintUsage();
         return 1;
     }
@@ -395,14 +419,14 @@ int RunAsk(string[] askArgs)
 
     if (format is not ("text" or "json"))
     {
-        Console.Error.WriteLine($"Invalid --format value: '{format}'. Expected 'text' or 'json'.");
+        Console.Error.WriteLine(Localization.InvalidFormat(format));
         return 1;
     }
 
     var projectPath = askArgs[0];
     if (!Directory.Exists(projectPath))
     {
-        Console.Error.WriteLine($"Project path not found: {projectPath}");
+        Console.Error.WriteLine(Localization.ProjectPathNotFound(projectPath));
         return 1;
     }
 
@@ -464,7 +488,7 @@ int RunStructure(string[] structureArgs)
 
     if (format is not ("text" or "json"))
     {
-        Console.Error.WriteLine($"Invalid --format value: '{format}'. Expected 'text' or 'json'.");
+        Console.Error.WriteLine(Localization.InvalidFormat(format));
         return 1;
     }
 
@@ -519,7 +543,7 @@ int RunInterpret(string[] interpretArgs)
 
     if (format is not ("text" or "json"))
     {
-        Console.Error.WriteLine($"Invalid --format value: '{format}'. Expected 'text' or 'json'.");
+        Console.Error.WriteLine(Localization.InvalidFormat(format));
         return 1;
     }
 
@@ -580,7 +604,7 @@ int RunProcesses(string[] processesArgs)
 
     if (format is not ("text" or "json"))
     {
-        Console.Error.WriteLine($"Invalid --format value: '{format}'. Expected 'text' or 'json'.");
+        Console.Error.WriteLine(Localization.InvalidFormat(format));
         return 1;
     }
 
@@ -641,7 +665,7 @@ int RunUnderstand(string[] understandArgs)
 
     if (format is not ("text" or "json"))
     {
-        Console.Error.WriteLine($"Invalid --format value: '{format}'. Expected 'text' or 'json'.");
+        Console.Error.WriteLine(Localization.InvalidFormat(format));
         return 1;
     }
 
@@ -706,7 +730,7 @@ int RunDocument(string[] documentArgs)
 
     if (format is not ("text" or "json"))
     {
-        Console.Error.WriteLine($"Invalid --format value: '{format}'. Expected 'text' or 'json'.");
+        Console.Error.WriteLine(Localization.InvalidFormat(format));
         return 1;
     }
 
@@ -774,7 +798,7 @@ int RunSoftwareArchitecture(string[] saArgs)
 
     if (format is not ("text" or "json"))
     {
-        Console.Error.WriteLine($"Invalid --format value: '{format}'. Expected 'text' or 'json'.");
+        Console.Error.WriteLine(Localization.InvalidFormat(format));
         return 1;
     }
 
@@ -844,7 +868,7 @@ int RunSoftwareDesign(string[] sdArgs)
 
     if (format is not ("text" or "json"))
     {
-        Console.Error.WriteLine($"Invalid --format value: '{format}'. Expected 'text' or 'json'.");
+        Console.Error.WriteLine(Localization.InvalidFormat(format));
         return 1;
     }
 
@@ -914,7 +938,7 @@ int RunBusinessFlow(string[] flowArgs)
 
     if (format is not ("text" or "json"))
     {
-        Console.Error.WriteLine($"Invalid --format value: '{format}'. Expected 'text' or 'json'.");
+        Console.Error.WriteLine(Localization.InvalidFormat(format));
         return 1;
     }
 
@@ -985,7 +1009,7 @@ int RunUseCase(string[] useCaseArgs)
 
     if (format is not ("text" or "json"))
     {
-        Console.Error.WriteLine($"Invalid --format value: '{format}'. Expected 'text' or 'json'.");
+        Console.Error.WriteLine(Localization.InvalidFormat(format));
         return 1;
     }
 
@@ -1056,7 +1080,7 @@ int RunBusinessRules(string[] rulesArgs)
 
     if (format is not ("text" or "json"))
     {
-        Console.Error.WriteLine($"Invalid --format value: '{format}'. Expected 'text' or 'json'.");
+        Console.Error.WriteLine(Localization.InvalidFormat(format));
         return 1;
     }
 
@@ -1127,7 +1151,7 @@ int RunSequenceDiagrams(string[] sequenceArgs)
 
     if (format is not ("text" or "json"))
     {
-        Console.Error.WriteLine($"Invalid --format value: '{format}'. Expected 'text' or 'json'.");
+        Console.Error.WriteLine(Localization.InvalidFormat(format));
         return 1;
     }
 
@@ -1199,7 +1223,7 @@ int RunErd(string[] erdArgs)
 
     if (format is not ("text" or "json"))
     {
-        Console.Error.WriteLine($"Invalid --format value: '{format}'. Expected 'text' or 'json'.");
+        Console.Error.WriteLine(Localization.InvalidFormat(format));
         return 1;
     }
 
@@ -1273,7 +1297,7 @@ int RunActivity(string[] activityArgs)
 
     if (format is not ("text" or "json"))
     {
-        Console.Error.WriteLine($"Invalid --format value: '{format}'. Expected 'text' or 'json'.");
+        Console.Error.WriteLine(Localization.InvalidFormat(format));
         return 1;
     }
 
@@ -1347,7 +1371,7 @@ int RunPackage(string[] packageArgs)
 
     if (format is not ("text" or "json"))
     {
-        Console.Error.WriteLine($"Invalid --format value: '{format}'. Expected 'text' or 'json'.");
+        Console.Error.WriteLine(Localization.InvalidFormat(format));
         return 1;
     }
 
@@ -1488,7 +1512,7 @@ int RunPackage(string[] packageArgs)
 
     foreach (var warning in solution.Warnings)
     {
-        Console.WriteLine($"  Warning: {warning}");
+        Console.WriteLine($"  {Localization.Warning(warning)}");
     }
 
     Console.WriteLine();
@@ -1527,7 +1551,7 @@ bool TryParseArgs(string[] commandArgs, out string projectPath, out string? outp
 
     if (commandArgs.Length == 0)
     {
-        Console.Error.WriteLine("Missing <projectPath> argument.");
+        Console.Error.WriteLine(Localization.MissingArgument("<projectPath>"));
         PrintUsage();
         return false;
     }
@@ -1556,7 +1580,7 @@ bool TryParseArgs(string[] commandArgs, out string projectPath, out string? outp
 
     if (!Directory.Exists(projectPath))
     {
-        Console.Error.WriteLine($"Project path not found: {projectPath}");
+        Console.Error.WriteLine(Localization.ProjectPathNotFound(projectPath));
         return false;
     }
 

@@ -1,17 +1,18 @@
 #!/usr/bin/env bash
 # PIA release builder (Phase 9-2).
 #
-# Produces self-contained, multi-file Windows x64 and Linux x64 release artifacts using the
-# existing `dotnet publish` pipeline — no third-party build tool, installer framework, or Docker
-# requirement. Single-file publishing is deliberately never used (see README.md's "Release
-# artifacts" section for why it is unsupported for this project).
+# Produces self-contained, multi-file Windows/Linux/macOS release artifacts using the existing
+# `dotnet publish` pipeline — no third-party build tool, installer framework, or Docker requirement.
+# Single-file publishing is deliberately never used (see README.md's "Release artifacts" section for
+# why it is unsupported for this project).
 #
-# This script cannot execute a foreign-OS artifact — a win-x64 binary cannot run on Linux and vice
-# versa — so it only runs real smoke checks against the artifact matching the current host OS, and
-# honestly reports when a check was skipped rather than pretending to validate it.
+# This script cannot execute a foreign-OS/foreign-architecture artifact — a win-x64 binary cannot
+# run on Linux, an osx-arm64 binary cannot run on an Intel Mac, etc. — so it only runs real smoke
+# checks against the one artifact matching the current host's OS+architecture, and honestly reports
+# when a check was skipped rather than pretending to validate it.
 #
 # Usage:
-#   scripts/release.sh            # publish win-x64 and linux-x64, then smoke-test what this host can run
+#   scripts/release.sh            # publish every RID below, then smoke-test what this host can run
 #   scripts/release.sh --check    # validate tooling/configuration only — no publish, fast, safe for CI
 #
 set -euo pipefail
@@ -19,7 +20,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
-RIDS=(win-x64 linux-x64)
+RIDS=(win-x64 linux-x64 osx-x64 osx-arm64)
 CONFIGURATION=Release
 OUT_ROOT="$ROOT/release"
 SAMPLE_PROJECT="$ROOT/samples/OrderSystem"
@@ -53,7 +54,32 @@ fi
 rm -rf "$OUT_ROOT"
 mkdir -p "$OUT_ROOT"
 
+# Detects the single RID (if any) this host can actually execute, by OS *and* CPU architecture —
+# an osx-x64 (Intel) artifact cannot run on an osx-arm64 (Apple Silicon) Mac or vice versa, so OS
+# alone is not enough once macOS has two supported architectures.
+detect_host_rid() {
+    local os arch
+    os="$(uname -s 2>/dev/null || echo unknown)"
+    arch="$(uname -m 2>/dev/null || echo unknown)"
+
+    case "$os" in
+        Linux)
+            [ "$arch" = "x86_64" ] && echo "linux-x64"
+            ;;
+        Darwin)
+            case "$arch" in
+                arm64) echo "osx-arm64" ;;
+                x86_64) echo "osx-x64" ;;
+            esac
+            ;;
+        MINGW*|MSYS*|CYGWIN*)
+            [ "$arch" = "x86_64" ] && echo "win-x64"
+            ;;
+    esac
+}
+
 HOST_OS="$(uname -s 2>/dev/null || echo unknown)"
+HOST_RID="$(detect_host_rid)"
 ARTIFACT_DIRS=()
 ARTIFACT_EXES=()
 
@@ -92,7 +118,7 @@ for rid in "${RIDS[@]}"; do
     log "Published $rid ($SIZE) at $ARTIFACT_DIR"
 done
 
-# ---- 6. Smoke checks — only for the artifact matching this host's OS --------------------------
+# ---- 6. Smoke checks — only for the artifact matching this host's OS+architecture --------------
 run_smoke() {
     local exe="$1"
     local rid="$2"
@@ -126,17 +152,11 @@ run_smoke() {
 for i in "${!RIDS[@]}"; do
     rid="${RIDS[$i]}"
     exe="${ARTIFACT_EXES[$i]}"
-    runnable=0
 
-    case "$HOST_OS" in
-        Linux) [ "$rid" = "linux-x64" ] && runnable=1 ;;
-        MINGW*|MSYS*|CYGWIN*) [ "$rid" = "win-x64" ] && runnable=1 ;;
-    esac
-
-    if [ "$runnable" -eq 1 ]; then
+    if [ -n "$HOST_RID" ] && [ "$rid" = "$HOST_RID" ]; then
         run_smoke "$exe" "$rid"
     else
-        log "Skipping $rid smoke checks (this host OS, '$HOST_OS', cannot execute a $rid binary)"
+        log "Skipping $rid smoke checks (this host, OS='$HOST_OS' arch='$(uname -m 2>/dev/null || echo unknown)', cannot execute a $rid binary)"
     fi
 done
 

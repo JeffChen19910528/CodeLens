@@ -225,24 +225,37 @@ dotnet publish src/Pia.Cli -c Release -r <RID> --self-contained true -o ./publis
 
 ### 預先建置好的發布套件（給非開發者使用）
 
-如果有人給你一個 `pia-1.0.0-win-x64` 或 `pia-1.0.0-linux-x64` 資料夾（或它的
-壓縮檔），你**不需要**另外安裝 .NET SDK 或 .NET 執行環境——這個資料夾是
-**自包含（self-contained）**建置版本，本身已內含執行所需的執行環境。
+如果有人給你一個 `pia-1.0.0-win-x64`、`pia-1.0.0-linux-x64`、`pia-1.0.0-osx-x64`，
+或 `pia-1.0.0-osx-arm64` 資料夾（或它的壓縮檔），你**不需要**另外安裝
+.NET SDK 或 .NET 執行環境——這個資料夾是**自包含（self-contained）**建置版本，
+本身已內含執行所需的執行環境。
 
 **Windows：**
 1. 把 `pia-1.0.0-win-x64` 資料夾解壓縮／複製到任何位置。
 2. 在該資料夾中開啟終端機（命令提示字元或 PowerShell）。
-3. 執行 `pia.exe --version`——應該會印出 `pia 1.0.0`。接著可執行
-   `pia.exe --help` 查看完整指令清單。
-4. 分析專案：`pia.exe package C:\你的專案路徑 --output C:\輸出路徑`。
+3. 執行 `Pia.Cli.exe --version`——應該會印出 `pia 1.0.0`。接著可執行
+   `Pia.Cli.exe --help` 查看完整指令清單。
+4. 分析專案：`Pia.Cli.exe package C:\你的專案路徑 --output C:\輸出路徑`。
 
 **Linux：**
 1. 把 `pia-1.0.0-linux-x64` 資料夾解壓縮到任何位置。
-2. `cd` 進入該資料夾，執行一次 `chmod +x pia`（有些解壓縮工具不會保留
+2. `cd` 進入該資料夾，執行一次 `chmod +x Pia.Cli`（有些解壓縮工具不會保留
    可執行權限位元）。
-3. 執行 `./pia --version`——應該會印出 `pia 1.0.0`。接著可執行
-   `./pia --help` 查看完整指令清單。
-4. 分析專案：`./pia package /你的專案路徑 --output /輸出路徑`。
+3. 執行 `./Pia.Cli --version`——應該會印出 `pia 1.0.0`。接著可執行
+   `./Pia.Cli --help` 查看完整指令清單。
+4. 分析專案：`./Pia.Cli package /你的專案路徑 --output /輸出路徑`。
+
+**macOS：**
+1. 把 `pia-1.0.0-osx-x64`（Intel Mac）或 `pia-1.0.0-osx-arm64`
+   （Apple Silicon——M1/M2/M3/M4）資料夾解壓縮到任何位置。
+2. `cd` 進入該資料夾，執行一次 `chmod +x Pia.Cli`。
+3. 若 Gatekeeper 在第一次執行時阻擋（「無法打開，因為無法驗證開發者」），
+   可以在 Finder 中對 `Pia.Cli` 按右鍵（或按住 Control 點擊）選擇**打開**一次，
+   或執行 `xattr -d com.apple.quarantine ./Pia.Cli`——這個建置版本並未經過
+   程式碼簽署（code-signed）或公證（notarized）。
+4. 執行 `./Pia.Cli --version`——應該會印出 `pia 1.0.0`。接著可執行
+   `./Pia.Cli --help` 查看完整指令清單。
+5. 分析專案：`./Pia.Cli package /你的專案路徑 --output /輸出路徑`。
 
 以上所有操作都不需要任何 AI 供應商——每個指令都能完全離線執行
 （詳見下方 [AI 架構](#ai-架構)），除非你自己明確設定了供應商。
@@ -283,17 +296,18 @@ powershell -File scripts\release.ps1
 1. 驗證 `dotnet` 是否在 `PATH` 上。
 2. 從 `Directory.Build.props` 讀取版本號——這是**唯一**的版本來源；
    腳本絕不會寫死或重複這個版本號。
-3. 以自包含、多檔案模式發布 `win-x64`，輸出到 `release/pia-<版本>-win-x64/`。
-4. 以自包含、多檔案模式發布 `linux-x64`，輸出到 `release/pia-<版本>-linux-x64/`。
-5. 驗證每個產物資料夾中都存在預期的可執行檔，且沒有任何開發專用或原始碼檔案
+3. 以自包含、多檔案模式分別發布 `win-x64`、`linux-x64`、`osx-x64`、`osx-arm64`，
+   輸出到各自的 `release/pia-<版本>-<rid>/`。
+4. 驗證每個產物資料夾中都存在預期的可執行檔，且沒有任何開發專用或原始碼檔案
    （`CLAUDE.md`、`Skill.md`、`*.cs`、`*.sql`）不小心被打包進去。
-6. 執行真實的煙霧測試（`--version`、`--help`、`analyze`、`package`，
+5. 執行真實的煙霧測試（`--version`、`--help`、`analyze`、`package`，
    全部針對 `samples/OrderSystem` 執行，並使用離線的 `MockAIProvider`——
-   絕不需要，也絕不會用到任何 AI 憑證），但**只會針對與目前執行腳本的主機
-   作業系統相符的那個產物**執行——因為腳本無法執行另一種作業系統的執行檔，
+   絕不需要，也絕不會用到任何 AI 憑證），但**只會針對與目前主機的作業系統
+   及 CPU 架構都相符的那一個產物**執行——因為腳本無法執行另一種作業系統／
+   架構的執行檔（例如 osx-x64 版本無法在 Apple Silicon Mac 上執行），
    遇到這種情況時它會明確印出（`Skipping <rid> smoke checks...`），
    而不是假裝已經驗證過。
-7. 印出解析出的版本號，以及每個已發布產物資料夾的路徑。
+6. 印出解析出的版本號，以及每個已發布產物資料夾的路徑。
 
 `release/` 輸出目錄與 `bin/`/`obj/` 是隔離的（已加入 `.gitignore`，
 每次執行都會先刪除再重新建立），也不需要任何開發者專屬檔案、工作目錄狀態，
@@ -308,10 +322,12 @@ powershell -File scripts\release.ps1
 逐位元組（byte-for-byte）可重現性——.NET SDK 本身的發布流程並不保證這一點，
 本專案也沒有嘗試強制達成它。
 
-若要把任一腳本擴充到另一個執行環境識別碼（例如 `osx-arm64`），只需要在
-它的 RID 清單中加一行（`release.sh` 是 `RIDS` 陣列，`release.ps1` 是
-`$RIDs`）——發布/驗證/煙霧測試的邏輯已經可以直接套用到任何有快取
-（或可還原）執行環境套件的 RID。
+macOS 版本（`osx-x64` 與 `osx-arm64` 皆是）**並未經過程式碼簽署或公證**——
+Gatekeeper 在第一次執行時會跳出警告；一次性的解決方式請見上方
+[預先建置好的發布套件](#預先建置好的發布套件給非開發者使用) macOS 段落。
+若要把任一腳本再擴充到其他執行環境識別碼，只需要在它的 RID 清單中加一行
+（`release.sh` 是 `RIDS` 陣列，`release.ps1` 是 `$RIDs`）——發布/驗證/
+煙霧測試的邏輯已經可以直接套用到任何有快取（或可還原）執行環境套件的 RID。
 
 ## AI 架構
 

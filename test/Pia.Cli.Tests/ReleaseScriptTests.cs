@@ -152,6 +152,17 @@ public class ReleaseScriptTests
     {
         Assert.Contains("win-x64", ScriptContent);
         Assert.Contains("linux-x64", ScriptContent);
+        Assert.Contains("osx-x64", ScriptContent);
+        Assert.Contains("osx-arm64", ScriptContent);
+    }
+
+    [Fact]
+    public void ReleaseScript_HostRidDetection_DistinguishesMacArchitectures()
+    {
+        // osx-x64 (Intel) and osx-arm64 (Apple Silicon) binaries are mutually incompatible — the
+        // script must key smoke-test eligibility off CPU architecture, not just "Darwin".
+        Assert.Contains("Darwin", ScriptContent);
+        Assert.Contains("arm64", ScriptContent);
     }
 
     [Fact]

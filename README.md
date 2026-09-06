@@ -229,21 +229,31 @@ passes `PublishSingleFile=true`.
 
 ### Prebuilt release packages (for a non-developer user)
 
-If someone hands you a `pia-1.0.0-win-x64` or `pia-1.0.0-linux-x64` folder (or a zip of one), you do
-**not** need to install the .NET SDK or the .NET runtime separately — the folder is a **self-contained**
-build with its own bundled runtime.
+If someone hands you a `pia-1.0.0-win-x64`, `pia-1.0.0-linux-x64`, `pia-1.0.0-osx-x64`, or
+`pia-1.0.0-osx-arm64` folder (or a zip of one), you do **not** need to install the .NET SDK or the
+.NET runtime separately — the folder is a **self-contained** build with its own bundled runtime.
 
 **Windows:**
 1. Unzip/copy the `pia-1.0.0-win-x64` folder anywhere.
 2. Open a terminal (Command Prompt or PowerShell) in that folder.
-3. Run `pia.exe --version` — it should print `pia 1.0.0`. Then `pia.exe --help` for the full command list.
-4. Analyze a project: `pia.exe package C:\path\to\your\project --output C:\path\to\output`.
+3. Run `Pia.Cli.exe --version` — it should print `pia 1.0.0`. Then `Pia.Cli.exe --help` for the full command list.
+4. Analyze a project: `Pia.Cli.exe package C:\path\to\your\project --output C:\path\to\output`.
 
 **Linux:**
 1. Extract the `pia-1.0.0-linux-x64` folder anywhere.
-2. `cd` into it and run `chmod +x pia` once (extraction tools don't always preserve the executable bit).
-3. Run `./pia --version` — it should print `pia 1.0.0`. Then `./pia --help` for the full command list.
-4. Analyze a project: `./pia package /path/to/your/project --output /path/to/output`.
+2. `cd` into it and run `chmod +x Pia.Cli` once (extraction tools don't always preserve the executable bit).
+3. Run `./Pia.Cli --version` — it should print `pia 1.0.0`. Then `./Pia.Cli --help` for the full command list.
+4. Analyze a project: `./Pia.Cli package /path/to/your/project --output /path/to/output`.
+
+**macOS:**
+1. Extract the `pia-1.0.0-osx-x64` folder (Intel Mac) or `pia-1.0.0-osx-arm64` folder (Apple Silicon
+   — M1/M2/M3/M4) anywhere.
+2. `cd` into it and run `chmod +x Pia.Cli` once.
+3. If Gatekeeper blocks the first run ("cannot be opened because the developer cannot be verified"),
+   right-click (or Control-click) `Pia.Cli` in Finder and choose **Open** once, or run
+   `xattr -d com.apple.quarantine ./Pia.Cli` — this build is not code-signed/notarized.
+4. Run `./Pia.Cli --version` — it should print `pia 1.0.0`. Then `./Pia.Cli --help` for the full command list.
+5. Analyze a project: `./Pia.Cli package /path/to/your/project --output /path/to/output`.
 
 No AI provider is required for any of this — every command works fully offline
 (see [AI architecture](#ai-architecture) below) unless you explicitly configure one.
@@ -282,14 +292,15 @@ at the first problem rather than producing a partial or silently broken artifact
 1. Validates `dotnet` is on `PATH`.
 2. Reads the version from `Directory.Build.props` — the **only** version source; the script never
    hardcodes or duplicates it.
-3. Publishes `win-x64` self-contained, multi-file to `release/pia-<version>-win-x64/`.
-4. Publishes `linux-x64` self-contained, multi-file to `release/pia-<version>-linux-x64/`.
-5. Verifies the expected executable exists in each artifact directory, and that no development-only
-   or source file (`CLAUDE.md`, `Skill.md`, `*.cs`, `*.sql`) leaked into either one.
-6. Runs real smoke checks (`--version`, `--help`, `analyze`, `package`, all against
+3. Publishes each of `win-x64`, `linux-x64`, `osx-x64`, and `osx-arm64` self-contained, multi-file to
+   `release/pia-<version>-<rid>/`.
+4. Verifies the expected executable exists in each artifact directory, and that no development-only
+   or source file (`CLAUDE.md`, `Skill.md`, `*.cs`, `*.sql`) leaked into any of them.
+5. Runs real smoke checks (`--version`, `--help`, `analyze`, `package`, all against
    `samples/OrderSystem` with the offline `MockAIProvider` — no AI credential is ever required or
-   used) **only for the artifact matching the host OS the script is running on** — it cannot execute a
-   foreign-OS binary, and it says so explicitly (`Skipping <rid> smoke checks...`) rather than
+   used) **only for the one artifact matching the host's OS *and* CPU architecture** — it cannot
+   execute a foreign-OS/foreign-architecture binary (an osx-x64 build cannot run on an Apple Silicon
+   Mac, for instance), and it says so explicitly (`Skipping <rid> smoke checks...`) rather than
    pretending to have validated it.
 7. Prints the resolved version and the path to every published artifact directory.
 
@@ -305,9 +316,12 @@ running `analyze` against the same project twice from the same artifact and diff
 executables themselves is **not** claimed — the .NET SDK's own publish pipeline does not guarantee
 that, and this project makes no attempt to force it.
 
-Extending either script to another runtime identifier (e.g. `osx-arm64`) is a one-line addition to
-its RID list (`RIDS` in `release.sh`, `$RIDs` in `release.ps1`) — the publish/verify/smoke-check logic
-already generalizes to any RID with a cached (or restorable) runtime pack.
+macOS builds (both `osx-x64` and `osx-arm64`) are **not code-signed or notarized** — Gatekeeper will
+warn on first launch; see the macOS steps under
+[Prebuilt release packages](#prebuilt-release-packages-for-a-non-developer-user) above for the
+one-time workaround. Extending either script to yet another runtime identifier is a one-line addition
+to its RID list (`RIDS` in `release.sh`, `$RIDs` in `release.ps1`) — the publish/verify/smoke-check
+logic already generalizes to any RID with a cached (or restorable) runtime pack.
 
 ## AI architecture
 

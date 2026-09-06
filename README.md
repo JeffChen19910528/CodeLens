@@ -354,6 +354,37 @@ result with a warning explaining why.
 
 ### Configuring a real AI provider
 
+**There is no config file to open.** PIA reads these five settings only from OS environment
+variables at process start — there is no `appsettings.json`, no `.env` file, no `pia.config`
+anywhere in this repository that AI configuration goes into. You set them directly in your shell,
+then run `dotnet run`/the built `pia` executable in that same shell session:
+
+- **Where "here" is**: whatever terminal you're about to run `dotnet run --project src/Pia.Cli --
+  ...` from — Git Bash/WSL/macOS/Linux use `export VAR=value` (as in every example below); Windows
+  PowerShell uses `$env:VAR = "value"` instead; Windows `cmd.exe` uses `set VAR=value`. Pick the
+  syntax matching the shell you're actually typing `dotnet run` into.
+- **How long it lasts**: `export`/`$env:`/`set` only apply to the current shell session/process
+  tree — close the terminal (or open a new one) and they're gone, so you'd set them again next
+  time. To make them permanent, add the `export`/`$env:` lines to your shell's own startup file
+  (`~/.bashrc`/`~/.zshrc` for bash/zsh, your PowerShell `$PROFILE` script for PowerShell) — that's
+  a preference of your shell, not something PIA reads or ships a file for — or, on Windows, set
+  them as persistent user/system environment variables via System Properties → Environment
+  Variables, which every new terminal picks up automatically.
+- **Where `PIA_AI_ENDPOINT` for a local server goes**: the same place as every other variable here
+  — an environment variable, not a file. It's just a URL string pointing at whatever local
+  OpenAI-compatible server you already have running (Ollama, LM Studio, vLLM, etc.) — PIA doesn't
+  install, start, or manage that server; you start it yourself first and then tell PIA its address
+  via this variable.
+- **Do you need to rebuild after setting them?** No. These are read once, at the start of each
+  `pia` run, via `Environment.GetEnvironmentVariable` — not compiled in. Set the variables, then
+  just run the command; no `dotnet build`/`dotnet publish` step is needed for the configuration
+  itself to take effect. You only need to rebuild if you're rebuilding for an unrelated code change.
+  One catch: if you set the variables in one terminal but run `pia` from a *different*,
+  already-open terminal (or an IDE's own run configuration, or a background/service process
+  started earlier), that other process won't see them — environment variables are inherited by
+  child processes at the moment they're launched, not picked up live from other windows. Set them
+  in, and run `pia` from, the same terminal window/session.
+
 Set these environment variables before running any AI-assisted command:
 
 | Variable                 | Required | Description                                                                 |

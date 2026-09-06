@@ -247,24 +247,38 @@ dotnet publish src/Pia.Cli -c Release -r <RID> --self-contained true -o ./publis
 以上所有操作都不需要任何 AI 供應商——每個指令都能完全離線執行
 （詳見下方 [AI 架構](#ai-架構)），除非你自己明確設定了供應商。
 
-### 從原始碼建置發布版本：`scripts/release.sh`
+### 從原始碼建置發布版本：`scripts/release.sh` / `scripts/release.ps1`
 
-`scripts/release.sh` 是本版本庫的發布建置機制——一個小巧的 Bash 腳本
-（在 Windows 上可透過 Git Bash 執行，在 Linux/macOS 上則原生可用），
-會包裝上方那些 `dotnet publish` 指令，再加上命名慣例、驗證，以及煙霧測試，
-不會引入任何其他建置工具、安裝程式框架，或第三方相依套件。
+本版本庫提供兩個等效的發布建置腳本——你的環境能跑哪一個就用哪一個；
+兩者做的事情完全相同（同樣的 `dotnet publish` 呼叫、同樣的產物命名，
+同樣的完整性/煙霧測試），也都不會引入任何其他建置工具、安裝程式框架，
+或第三方相依套件：
+
+- **`scripts/release.sh`**——Bash。在 Windows 上可透過 Git Bash 或 WSL 執行，
+  在 Linux/macOS 上則原生可用。
+- **`scripts/release.ps1`**——PowerShell。可直接在 Windows PowerShell 5.1+
+  或 PowerShell 7+ 執行，不需要額外安裝任何工具（不需要 Git Bash/WSL）——
+  在單純的 Windows 機器上是最自然的選擇。
 
 ```bash
-# 只驗證工具/設定是否就緒（速度快、不會發布——可以在任何地方安全執行，例如 CI）：
+# Bash——只驗證工具/設定是否就緒（速度快、不會發布——可以在任何地方安全執行，例如 CI）：
 scripts/release.sh --check
 
-# 建置兩個發布目標（需要幾分鐘；每個自包含產物約 100MB）：
+# Bash——建置兩個發布目標（需要幾分鐘；每個自包含產物約 100MB）：
 scripts/release.sh
 ```
 
-`scripts/release.sh`（不帶任何參數）會依序執行下列步驟，一遇到問題就會
-立即以明確的方式失敗（非零結束碼、清楚的 `[release] ERROR: ...` 訊息），
-而不是產生一個殘缺或悄悄壞掉的產物：
+```powershell
+# PowerShell——只驗證工具/設定是否就緒（速度快、不會發布）：
+powershell -File scripts\release.ps1 -Check
+
+# PowerShell——建置兩個發布目標：
+powershell -File scripts\release.ps1
+```
+
+不論使用哪一個腳本，都會依序執行下列步驟，一遇到問題就會立即以明確的方式
+失敗（非零結束碼、清楚的 `[release] ERROR: ...` 訊息），而不是產生一個
+殘缺或悄悄壞掉的產物：
 
 1. 驗證 `dotnet` 是否在 `PATH` 上。
 2. 從 `Directory.Build.props` 讀取版本號——這是**唯一**的版本來源；
@@ -284,17 +298,20 @@ scripts/release.sh
 `release/` 輸出目錄與 `bin/`/`obj/` 是隔離的（已加入 `.gitignore`，
 每次執行都會先刪除再重新建立），也不需要任何開發者專屬檔案、工作目錄狀態，
 或環境設定——只要安裝好 .NET SDK，從一份乾淨的簽出（clean checkout）就能執行。
-執行環境獨立性（不需要另外安裝 .NET 執行環境）已透過從 `PATH` 中移除
-`dotnet` 後仍能執行已發布的產物來直接驗證；決定性則是透過對同一個產物、
-針對同一個專案執行兩次 `analyze`，並逐位元組比對產生的 `analysis/*.json`
-來驗證（結果完全相同，符合預期——詳見[支援的功能](#支援的功能)）。
-但本專案並未宣稱編譯出的執行檔本身具備逐位元組（byte-for-byte）
-可重現性——.NET SDK 本身的發布流程並不保證這一點，本專案也沒有嘗試
-強制達成它。
+執行環境獨立性（不需要另外安裝 .NET 執行環境）已透過兩種方式直接驗證：
+在 Windows 上從 `PATH` 中移除 `dotnet` 後仍能執行已發布的產物；以及在一個
+**完全沒有安裝 .NET** 的 WSL Ubuntu 映像中，直接執行已發布的 `linux-x64`
+產物——兩者都能成功執行 `--version`/`--help`/`analyze`/`package`。
+決定性則是透過對同一個產物、針對同一個專案執行兩次 `analyze`，並逐位元組
+比對產生的 `analysis/*.json` 來驗證（結果完全相同，符合預期——詳見
+[支援的功能](#支援的功能)）。但本專案並未宣稱編譯出的執行檔本身具備
+逐位元組（byte-for-byte）可重現性——.NET SDK 本身的發布流程並不保證這一點，
+本專案也沒有嘗試強制達成它。
 
-若要把這個腳本擴充到另一個執行環境識別碼（例如 `osx-arm64`），只需要在
-它的 `RIDS` 陣列中加一行——發布/驗證/煙霧測試的邏輯已經可以直接套用到
-任何有快取（或可還原）執行環境套件的 RID。
+若要把任一腳本擴充到另一個執行環境識別碼（例如 `osx-arm64`），只需要在
+它的 RID 清單中加一行（`release.sh` 是 `RIDS` 陣列，`release.ps1` 是
+`$RIDs`）——發布/驗證/煙霧測試的邏輯已經可以直接套用到任何有快取
+（或可還原）執行環境套件的 RID。
 
 ## AI 架構
 

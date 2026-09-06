@@ -248,24 +248,36 @@ build with its own bundled runtime.
 No AI provider is required for any of this — every command works fully offline
 (see [AI architecture](#ai-architecture) below) unless you explicitly configure one.
 
-### Building a release from source: `scripts/release.sh`
+### Building a release from source: `scripts/release.sh` / `scripts/release.ps1`
 
-`scripts/release.sh` is the release-build mechanism for this repository — a single, small Bash script
-(works under Git Bash on Windows, and natively on Linux/macOS) that wraps the exact `dotnet publish`
-commands above, adds naming/verification/smoke-testing, and introduces no other build tool, installer
-framework, or third-party dependency.
+There are two equivalent release-build scripts in this repository — pick whichever your environment
+can run; both do the exact same thing (same `dotnet publish` invocation, same artifact naming, same
+integrity/smoke checks) and introduce no other build tool, installer framework, or third-party
+dependency:
+
+- **`scripts/release.sh`** — Bash. Works under Git Bash or WSL on Windows, and natively on
+  Linux/macOS.
+- **`scripts/release.ps1`** — PowerShell. Works in Windows PowerShell 5.1+ or PowerShell 7+ with no
+  extra tooling (no Git Bash/WSL needed) — the natural choice on a plain Windows machine.
 
 ```bash
-# Validate tooling/configuration only (fast, no publish — safe to run anywhere, e.g. in CI):
+# Bash — validate tooling/configuration only (fast, no publish — safe to run anywhere, e.g. in CI):
 scripts/release.sh --check
 
-# Build both release targets (several minutes; ~100MB self-contained output per target):
+# Bash — build both release targets (several minutes; ~100MB self-contained output per target):
 scripts/release.sh
 ```
 
-`scripts/release.sh` (no arguments) does the following, failing loudly (non-zero exit, a clear
-`[release] ERROR: ...` line) at the first problem rather than producing a partial or silently broken
-artifact:
+```powershell
+# PowerShell — validate tooling/configuration only (fast, no publish):
+powershell -File scripts\release.ps1 -Check
+
+# PowerShell — build both release targets:
+powershell -File scripts\release.ps1
+```
+
+Either script does the following, failing loudly (non-zero exit, a clear `[release] ERROR: ...` line)
+at the first problem rather than producing a partial or silently broken artifact:
 
 1. Validates `dotnet` is on `PATH`.
 2. Reads the version from `Directory.Build.props` — the **only** version source; the script never
@@ -284,16 +296,18 @@ artifact:
 The `release/` output directory is isolated from `bin/`/`obj/` (git-ignored, deleted and recreated on
 each run) and requires no developer-specific file, working-tree state, or environment configuration —
 it works from a clean checkout with only the .NET SDK installed. Runtime independence (no separately
-installed .NET runtime needed) was verified directly by stripping `dotnet` from `PATH` and confirming
-a published artifact still runs; determinism was verified by running `analyze` against the same
-project twice from the same artifact and diffing the resulting `analysis/*.json` byte-for-byte
-(identical, as expected — see [What is supported](#what-is-supported)). Binary byte-for-byte
-reproducibility of the compiled executables themselves is **not** claimed — the .NET SDK's own publish
-pipeline does not guarantee that, and this project makes no attempt to force it.
+installed .NET runtime needed) was verified directly by stripping `dotnet` from `PATH` (Windows) and
+by executing the published `linux-x64` artifact inside a WSL Ubuntu image with **no .NET installed at
+all** — both ran `--version`/`--help`/`analyze`/`package` successfully. Determinism was verified by
+running `analyze` against the same project twice from the same artifact and diffing the resulting
+`analysis/*.json` byte-for-byte (identical, as expected — see
+[What is supported](#what-is-supported)). Binary byte-for-byte reproducibility of the compiled
+executables themselves is **not** claimed — the .NET SDK's own publish pipeline does not guarantee
+that, and this project makes no attempt to force it.
 
-Extending this script to another runtime identifier (e.g. `osx-arm64`) is a one-line addition to its
-`RIDS` array — the publish/verify/smoke-check logic already generalizes to any RID with a cached (or
-restorable) runtime pack.
+Extending either script to another runtime identifier (e.g. `osx-arm64`) is a one-line addition to
+its RID list (`RIDS` in `release.sh`, `$RIDs` in `release.ps1`) — the publish/verify/smoke-check logic
+already generalizes to any RID with a cached (or restorable) runtime pack.
 
 ## AI architecture
 

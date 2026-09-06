@@ -401,22 +401,62 @@ AI 供應商。供應商抽象層（`Pia.AI.IAIProvider`）是真實且可替換
 | `PIA_AI_ENDPOINT`          | `openai`：否。`local`：**是**。 | 對 `openai` 而言，可覆寫預設的 `https://api.openai.com/v1/chat/completions`（例如指向 Azure OpenAI 的相容路由）。對 `local` 而言，**沒有預設值**——你必須明確指定自己伺服器的網址；PIA 刻意不去猜測任何特定本機執行環境的連接埠/路徑，這樣才能只綁定傳輸格式，而不綁定任何一家廠商的工具。 |
 | `PIA_AI_TIMEOUT_SECONDS`   | 否       | 每次請求的逾時秒數（預設 60）。                                                 |
 
+**下面的程式碼區塊用的是 `bash` 語法（`export 變數=值`）**——在 Git Bash、WSL、
+macOS 終端機、Linux shell 裡可以直接照抄使用。但直接貼到 Windows 的
+`cmd.exe` 或 PowerShell 裡**是行不通的**——那兩種環境要用各自的語法，
+就列在每個 `bash` 區塊後面。請選擇跟你實際輸入指令的終端機相符的那一段，
+不要在同一個工作階段裡混用不同語法。
+
 ```bash
-# 遠端 OpenAI 相容供應商
+# 遠端 OpenAI 相容供應商（Git Bash / WSL / macOS / Linux）
 export PIA_AI_PROVIDER=openai
 export PIA_AI_API_KEY=sk-...
 export PIA_AI_MODEL=gpt-4o-mini
 dotnet run --project src/Pia.Cli -- interpret samples/OrderSystem
 ```
 
+```powershell
+# 遠端 OpenAI 相容供應商（Windows PowerShell）
+$env:PIA_AI_PROVIDER = "openai"
+$env:PIA_AI_API_KEY = "sk-..."
+$env:PIA_AI_MODEL = "gpt-4o-mini"
+dotnet run --project src/Pia.Cli -- interpret samples/OrderSystem
+```
+
+```bat
+:: 遠端 OpenAI 相容供應商（Windows cmd.exe）
+set PIA_AI_PROVIDER=openai
+set PIA_AI_API_KEY=sk-...
+set PIA_AI_MODEL=gpt-4o-mini
+dotnet run --project src/Pia.Cli -- interpret samples/OrderSystem
+```
+
 ```bash
-# 本機 OpenAI 相容供應商——不需要 API 金鑰，也不需要付費給雲端服務。
+# 本機 OpenAI 相容供應商——不需要 API 金鑰，也不需要付費給雲端服務。（Git Bash / WSL / macOS / Linux）
 # 把 PIA_AI_ENDPOINT 指向你已經在跑的任何 OpenAI 相容伺服器；下面兩個範例分別
 # 假設使用 Ollama 與 vLLM 各自的預設連接埠——請依你自己的環境調整。
 export PIA_AI_PROVIDER=local
 export PIA_AI_MODEL=llama3
 export PIA_AI_ENDPOINT=http://localhost:11434/v1/chat/completions   # 例如 Ollama
 # export PIA_AI_ENDPOINT=http://localhost:8000/v1/chat/completions  # 例如 vLLM
+dotnet run --project src/Pia.Cli -- interpret samples/OrderSystem
+```
+
+```powershell
+# 本機 OpenAI 相容供應商（Windows PowerShell）
+$env:PIA_AI_PROVIDER = "local"
+$env:PIA_AI_MODEL = "llama3"
+$env:PIA_AI_ENDPOINT = "http://localhost:11434/v1/chat/completions"   # 例如 Ollama
+# $env:PIA_AI_ENDPOINT = "http://localhost:8000/v1/chat/completions"  # 例如 vLLM
+dotnet run --project src/Pia.Cli -- interpret samples/OrderSystem
+```
+
+```bat
+:: 本機 OpenAI 相容供應商（Windows cmd.exe）
+set PIA_AI_PROVIDER=local
+set PIA_AI_MODEL=llama3
+set PIA_AI_ENDPOINT=http://localhost:11434/v1/chat/completions
+:: set PIA_AI_ENDPOINT=http://localhost:8000/v1/chat/completions
 dotnet run --project src/Pia.Cli -- interpret samples/OrderSystem
 ```
 
@@ -467,6 +507,9 @@ PIA 會印出一行警告到 stderr 並繼續以離線模式執行——絕不�
 in-process HTTP 處理器或 mock 供應商。若想驗證真實的 `OpenAiCompatibleProvider`
 是否能對接實際的 OpenAI 相容端點，請手動執行：
 
+（以下用 `bash` 語法示範——若你在 Windows 上，`export` 那幾行對應的
+PowerShell/`cmd.exe` 寫法請參考上方的〈設定真實的 AI 供應商〉章節）
+
 ```bash
 export PIA_AI_PROVIDER=openai
 export PIA_AI_API_KEY=sk-...      # 你自己的憑證——絕不要提交，也絕不要以 CLI 參數傳遞
@@ -510,6 +553,9 @@ shell 環境變數中設定，且只在這次手動檢查期間有效即可。
 它們改用假的 HTTP 處理器，或是綁定在 loopback 上的真實 `HttpListener`。
 如果你手邊有真實的本機 OpenAI 相容執行環境，可以用下列流程驗證真正的
 端對端路徑：
+
+（以下用 `bash` 語法示範——若你在 Windows 上，`export` 那幾行對應的
+PowerShell/`cmd.exe` 寫法請參考上方的〈設定真實的 AI 供應商〉章節）
 
 ```bash
 # 1. 啟動你的本機 OpenAI 相容模型伺服器（任何有提供 /v1/chat/completions

@@ -395,22 +395,61 @@ Set these environment variables before running any AI-assisted command:
 | `PIA_AI_ENDPOINT`          | `openai`: no. `local`: **yes**. | For `openai`, overrides the default `https://api.openai.com/v1/chat/completions` (e.g. for Azure OpenAI's compatible route). For `local`, **there is no default** — you must state your own server's URL explicitly; PIA deliberately never guesses a port/path for any specific local runtime, so it stays coupled only to the wire format, never to one vendor's tool. |
 | `PIA_AI_TIMEOUT_SECONDS`   | no       | Per-request timeout in seconds (default 60).                                 |
 
+**The blocks below use `bash` syntax (`export VAR=value`)** — that works verbatim in Git Bash, WSL,
+macOS Terminal, and Linux shells. It does **not** work if pasted as-is into Windows `cmd.exe` or
+PowerShell — those need their own syntax, shown right after each `bash` block. Pick the block that
+matches the terminal you're actually typing into; don't mix syntaxes in the same session.
+
 ```bash
-# Remote OpenAI-compatible provider
+# Remote OpenAI-compatible provider (Git Bash / WSL / macOS / Linux)
 export PIA_AI_PROVIDER=openai
 export PIA_AI_API_KEY=sk-...
 export PIA_AI_MODEL=gpt-4o-mini
 dotnet run --project src/Pia.Cli -- interpret samples/OrderSystem
 ```
 
+```powershell
+# Remote OpenAI-compatible provider (Windows PowerShell)
+$env:PIA_AI_PROVIDER = "openai"
+$env:PIA_AI_API_KEY = "sk-..."
+$env:PIA_AI_MODEL = "gpt-4o-mini"
+dotnet run --project src/Pia.Cli -- interpret samples/OrderSystem
+```
+
+```bat
+:: Remote OpenAI-compatible provider (Windows cmd.exe)
+set PIA_AI_PROVIDER=openai
+set PIA_AI_API_KEY=sk-...
+set PIA_AI_MODEL=gpt-4o-mini
+dotnet run --project src/Pia.Cli -- interpret samples/OrderSystem
+```
+
 ```bash
-# Local OpenAI-compatible provider — no API key, no hosted cost.
+# Local OpenAI-compatible provider — no API key, no hosted cost. (Git Bash / WSL / macOS / Linux)
 # Point PIA_AI_ENDPOINT at whatever OpenAI-compatible server you already have running; the two
 # examples below assume Ollama's and vLLM's own default ports respectively — adjust to your setup.
 export PIA_AI_PROVIDER=local
 export PIA_AI_MODEL=llama3
 export PIA_AI_ENDPOINT=http://localhost:11434/v1/chat/completions   # e.g. Ollama
 # export PIA_AI_ENDPOINT=http://localhost:8000/v1/chat/completions  # e.g. vLLM
+dotnet run --project src/Pia.Cli -- interpret samples/OrderSystem
+```
+
+```powershell
+# Local OpenAI-compatible provider (Windows PowerShell)
+$env:PIA_AI_PROVIDER = "local"
+$env:PIA_AI_MODEL = "llama3"
+$env:PIA_AI_ENDPOINT = "http://localhost:11434/v1/chat/completions"   # e.g. Ollama
+# $env:PIA_AI_ENDPOINT = "http://localhost:8000/v1/chat/completions"  # e.g. vLLM
+dotnet run --project src/Pia.Cli -- interpret samples/OrderSystem
+```
+
+```bat
+:: Local OpenAI-compatible provider (Windows cmd.exe)
+set PIA_AI_PROVIDER=local
+set PIA_AI_MODEL=llama3
+set PIA_AI_ENDPOINT=http://localhost:11434/v1/chat/completions
+:: set PIA_AI_ENDPOINT=http://localhost:8000/v1/chat/completions
 dotnet run --project src/Pia.Cli -- interpret samples/OrderSystem
 ```
 
@@ -461,6 +500,9 @@ and the Knowledge Graph itself never carries secret values (only names and file/
 handler or a mock provider. If you want to verify the real `OpenAiCompatibleProvider` against an
 actual OpenAI-compatible endpoint, do it manually:
 
+*(shown in `bash` syntax — see [Configuring a real AI provider](#configuring-a-real-ai-provider)
+above for the PowerShell/`cmd.exe` equivalents of the `export` lines if you're on Windows)*
+
 ```bash
 export PIA_AI_PROVIDER=openai
 export PIA_AI_API_KEY=sk-...      # your own credential — never commit this, never pass it as a CLI argument
@@ -504,6 +546,9 @@ in your own local shell environment for the duration of this manual check.
 Automated tests never require Ollama, LM Studio, vLLM, or any other external local-model application —
 they use a fake HTTP handler or a real `HttpListener` bound to loopback instead. If you have a real
 local OpenAI-compatible runtime available, this procedure exercises the actual end-to-end path:
+
+*(shown in `bash` syntax — see [Configuring a real AI provider](#configuring-a-real-ai-provider)
+above for the PowerShell/`cmd.exe` equivalents of the `export` lines if you're on Windows)*
 
 ```bash
 # 1. Start your local OpenAI-compatible model server (any runtime that exposes a

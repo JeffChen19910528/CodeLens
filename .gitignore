@@ -4,6 +4,9 @@ pia-output/
 *.user
 .vs/
 
+# Phase 9-2: release build output (scripts/release.sh) — generated, ~100MB per artifact, never committed
+release/
+
 # Claude Code development-only files — not part of the shipped product
 CLAUDE.md
 Skill.md

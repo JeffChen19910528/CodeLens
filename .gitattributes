@@ -1,0 +1,4 @@
+# Phase 9-2: shell scripts must always check out with LF line endings — a CRLF shebang line
+# (`#!/usr/bin/env bash\r`) fails to execute on Linux/macOS, and this repo's core.autocrlf=true
+# would otherwise convert it on a Windows checkout.
+*.sh text eol=lf

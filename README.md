@@ -129,8 +129,11 @@ separate from the human/AI-facing documentation artifacts.
 - Languages other than C#/SQL (Java, Python, JS/TS, etc.)
 - SQL dialects other than T-SQL (PostgreSQL, MySQL, Oracle)
 - A Web UI, plugin architecture, or interactive diagram editing
-- Only one real AI provider (an OpenAI-compatible HTTP endpoint) ships; it is opt-in via
-  environment variables and offline mode remains the default — see [AI architecture](#ai-architecture) below
+- No AI provider SDK ships. `Pia.AI.OpenAi.OpenAiCompatibleProvider` speaks the OpenAI-compatible HTTP
+  wire format only — it is used for both the remote (`openai`) and local (`local`) provider modes; no
+  vendor SDK, and no specific local model runtime (Ollama, LM Studio, vLLM, ...) is bundled or
+  hard-coded. All three modes are opt-in via environment variables and offline mode (`mock`) remains
+  the default — see [AI architecture](#ai-architecture) below
 - MSBuild-based project loading, NuGet package reference resolution, or cross-solution analysis;
   project discovery reads `.csproj`/`.sln`/`.slnx` content directly rather than invoking MSBuild
 
@@ -159,8 +162,12 @@ in this document.
 - **Self-contained *single-file* publishing (`-p:PublishSingleFile=true`) is not supported** and will
   fail C#/SQL analysis at runtime (`The value cannot be an empty string`) — see
   [Release artifacts](#release-artifacts) below for why, and for the two publish modes that do work.
-- **Only one real AI provider ships** (an OpenAI-compatible HTTP endpoint); Anthropic/other vendor
-  SDKs are not implemented.
+- **Only the OpenAI-compatible HTTP wire format is implemented** (used by both `openai` and `local`
+  provider modes); Anthropic/other vendor-specific SDKs are not implemented.
+- **PIA does not verify that a `local`-mode endpoint is actually local.** `PIA_AI_ENDPOINT` is just a
+  URL — if you point local mode at a remote address, PIA will contact it exactly like `openai` mode
+  would. "Local" describes the intended deployment (an OpenAI-compatible server on your own machine or
+  network), not something PIA enforces or can enforce from a URL alone.
 - Languages other than C#/SQL, and SQL dialects other than T-SQL, are not analyzed (see above).
 
 ## Security considerations
@@ -217,22 +224,105 @@ real project all produce identical results to running via `dotnet run`/`dotnet <
 assemblies via `Assembly.Location`, which is always an empty string inside a single-file bundle (a
 documented .NET single-file limitation, flagged by the `IL3000` publish warning) — every analysis
 command fails at runtime under single-file publishing. This is a known, verified limitation, not an
-oversight; use one of the two modes above instead.
+oversight; use one of the two modes above instead — including the release script below, which never
+passes `PublishSingleFile=true`.
+
+### Prebuilt release packages (for a non-developer user)
+
+If someone hands you a `pia-1.0.0-win-x64` or `pia-1.0.0-linux-x64` folder (or a zip of one), you do
+**not** need to install the .NET SDK or the .NET runtime separately — the folder is a **self-contained**
+build with its own bundled runtime.
+
+**Windows:**
+1. Unzip/copy the `pia-1.0.0-win-x64` folder anywhere.
+2. Open a terminal (Command Prompt or PowerShell) in that folder.
+3. Run `pia.exe --version` — it should print `pia 1.0.0`. Then `pia.exe --help` for the full command list.
+4. Analyze a project: `pia.exe package C:\path\to\your\project --output C:\path\to\output`.
+
+**Linux:**
+1. Extract the `pia-1.0.0-linux-x64` folder anywhere.
+2. `cd` into it and run `chmod +x pia` once (extraction tools don't always preserve the executable bit).
+3. Run `./pia --version` — it should print `pia 1.0.0`. Then `./pia --help` for the full command list.
+4. Analyze a project: `./pia package /path/to/your/project --output /path/to/output`.
+
+No AI provider is required for any of this — every command works fully offline
+(see [AI architecture](#ai-architecture) below) unless you explicitly configure one.
+
+### Building a release from source: `scripts/release.sh`
+
+`scripts/release.sh` is the release-build mechanism for this repository — a single, small Bash script
+(works under Git Bash on Windows, and natively on Linux/macOS) that wraps the exact `dotnet publish`
+commands above, adds naming/verification/smoke-testing, and introduces no other build tool, installer
+framework, or third-party dependency.
+
+```bash
+# Validate tooling/configuration only (fast, no publish — safe to run anywhere, e.g. in CI):
+scripts/release.sh --check
+
+# Build both release targets (several minutes; ~100MB self-contained output per target):
+scripts/release.sh
+```
+
+`scripts/release.sh` (no arguments) does the following, failing loudly (non-zero exit, a clear
+`[release] ERROR: ...` line) at the first problem rather than producing a partial or silently broken
+artifact:
+
+1. Validates `dotnet` is on `PATH`.
+2. Reads the version from `Directory.Build.props` — the **only** version source; the script never
+   hardcodes or duplicates it.
+3. Publishes `win-x64` self-contained, multi-file to `release/pia-<version>-win-x64/`.
+4. Publishes `linux-x64` self-contained, multi-file to `release/pia-<version>-linux-x64/`.
+5. Verifies the expected executable exists in each artifact directory, and that no development-only
+   or source file (`CLAUDE.md`, `Skill.md`, `*.cs`, `*.sql`) leaked into either one.
+6. Runs real smoke checks (`--version`, `--help`, `analyze`, `package`, all against
+   `samples/OrderSystem` with the offline `MockAIProvider` — no AI credential is ever required or
+   used) **only for the artifact matching the host OS the script is running on** — it cannot execute a
+   foreign-OS binary, and it says so explicitly (`Skipping <rid> smoke checks...`) rather than
+   pretending to have validated it.
+7. Prints the resolved version and the path to every published artifact directory.
+
+The `release/` output directory is isolated from `bin/`/`obj/` (git-ignored, deleted and recreated on
+each run) and requires no developer-specific file, working-tree state, or environment configuration —
+it works from a clean checkout with only the .NET SDK installed. Runtime independence (no separately
+installed .NET runtime needed) was verified directly by stripping `dotnet` from `PATH` and confirming
+a published artifact still runs; determinism was verified by running `analyze` against the same
+project twice from the same artifact and diffing the resulting `analysis/*.json` byte-for-byte
+(identical, as expected — see [What is supported](#what-is-supported)). Binary byte-for-byte
+reproducibility of the compiled executables themselves is **not** claimed — the .NET SDK's own publish
+pipeline does not guarantee that, and this project makes no attempt to force it.
+
+Extending this script to another runtime identifier (e.g. `osx-arm64`) is a one-line addition to its
+`RIDS` array — the publish/verify/smoke-check logic already generalizes to any RID with a cached (or
+restorable) runtime pack.
 
 ## AI architecture
 
 PIA's Knowledge Graph and every downstream document are fully generated by static analysis alone —
 no AI provider is required to run any command. The provider abstraction (`Pia.AI.IAIProvider`) is
 real and pluggable; a deterministic, network-free `MockAIProvider` is always available as the
-offline fallback, and a real HTTP-backed provider (`Pia.AI.OpenAi.OpenAiCompatibleProvider`) can be
-enabled by configuration (see below). Commands that use AI interpretation (`pia interpret`,
-`pia processes`, `pia understand`, and the business-semantics sections of the Documentation Package)
-run against whichever provider is active; with no provider configured they honestly report "no
-validated interpretation available" rather than fabricating one. Regardless of which provider is
-used, every AI-proposed claim is validated against the Knowledge Graph before being shown — a claim
-citing evidence that doesn't exist is downgraded to Unknown, never silently trusted, and a provider
-failure (timeout, HTTP error, malformed response) never crashes analysis — it degrades to the same
-honest "unavailable" result with a warning explaining why.
+offline fallback. Two more provider modes reach a real model over HTTP, both through the exact same
+class, `Pia.AI.OpenAi.OpenAiCompatibleProvider` — it speaks only the OpenAI-compatible Chat
+Completions wire format, so which server actually gets contacted is decided entirely by
+`PIA_AI_ENDPOINT`, never by a vendor-specific SDK:
+
+- **`openai`** — a remote OpenAI-compatible endpoint (OpenAI itself, Azure OpenAI's compatible route,
+  or any other hosted OpenAI-compatible API). Requires an API key.
+- **`local`** — an OpenAI-compatible endpoint you run yourself (e.g. Ollama, LM Studio, vLLM,
+  llama.cpp's server, or any other local runtime that exposes an OpenAI-compatible `/chat/completions`
+  route). No API key is required by default. **PIA does not bundle, install, or officially endorse any
+  specific local runtime** — you provide the server and its endpoint URL; PIA only ever speaks the
+  standard wire format to it.
+
+Commands that use AI interpretation (`pia interpret`, `pia processes`, `pia understand`, and the
+business-semantics sections of the Documentation Package) run against whichever provider is active;
+with no provider configured they honestly report "no validated interpretation available" rather than
+fabricating one. **The provider mode never changes the trust boundary**: regardless of whether the
+answer came from `mock`, `openai`, or `local` — including a model running on your own machine — every
+AI-proposed claim is validated against the Knowledge Graph by the same `EvidenceValidator` before
+being shown. A claim citing evidence that doesn't exist is downgraded to Unknown, never silently
+trusted, and a provider failure (timeout, HTTP error, malformed response, connection refused) never
+crashes analysis or falls back to a different provider — it degrades to the same honest "unavailable"
+result with a warning explaining why.
 
 ### Configuring a real AI provider
 
@@ -240,25 +330,71 @@ Set these environment variables before running any AI-assisted command:
 
 | Variable                 | Required | Description                                                                 |
 |---------------------------|----------|------------------------------------------------------------------------------|
-| `PIA_AI_PROVIDER`          | yes      | `openai` to enable the real provider. Unset (or `none`/`mock`) stays offline. |
-| `PIA_AI_API_KEY`           | yes      | The API credential. **Never** pass this as a CLI argument — only an environment variable is read. |
-| `PIA_AI_MODEL`             | yes      | The model name to request (e.g. `gpt-4o-mini`).                              |
-| `PIA_AI_ENDPOINT`          | no       | Overrides the default `https://api.openai.com/v1/chat/completions` — point this at Azure OpenAI's OpenAI-compatible route or a local model server (Ollama, LM Studio, vLLM, ...) to use them instead, since they speak the same wire format. |
+| `PIA_AI_PROVIDER`          | yes      | `openai` or `local` to enable a real provider. Unset (or `none`/`mock`) stays offline. |
+| `PIA_AI_API_KEY`           | `openai`: yes. `local`: no (optional). | The credential. **Never** pass this as a CLI argument — only an environment variable is read. For `local`, set it only if your own local server requires one; if set, it is still sent as a Bearer header exactly like `openai` mode. |
+| `PIA_AI_MODEL`             | yes      | The model name to request (e.g. `gpt-4o-mini` for `openai`; whatever name your local server serves, e.g. `llama3` or `qwen2.5-coder`, for `local`). |
+| `PIA_AI_ENDPOINT`          | `openai`: no. `local`: **yes**. | For `openai`, overrides the default `https://api.openai.com/v1/chat/completions` (e.g. for Azure OpenAI's compatible route). For `local`, **there is no default** — you must state your own server's URL explicitly; PIA deliberately never guesses a port/path for any specific local runtime, so it stays coupled only to the wire format, never to one vendor's tool. |
 | `PIA_AI_TIMEOUT_SECONDS`   | no       | Per-request timeout in seconds (default 60).                                 |
 
 ```bash
+# Remote OpenAI-compatible provider
 export PIA_AI_PROVIDER=openai
 export PIA_AI_API_KEY=sk-...
 export PIA_AI_MODEL=gpt-4o-mini
 dotnet run --project src/Pia.Cli -- interpret samples/OrderSystem
 ```
 
-If `PIA_AI_PROVIDER=openai` is set but `PIA_AI_API_KEY` or `PIA_AI_MODEL` is missing, or the value is
-unrecognized, PIA prints one warning line to stderr and continues in offline mode — it never fails
-the command outright. The API key is never written to generated documentation, analysis JSON, logs,
-or normal CLI output; it is sent only as the request's `Authorization: Bearer` header. A transient
-provider failure (rate limit, 5xx) is retried up to 3 attempts total with a short bounded backoff;
-authentication failures and other 4xx errors are never retried.
+```bash
+# Local OpenAI-compatible provider — no API key, no hosted cost.
+# Point PIA_AI_ENDPOINT at whatever OpenAI-compatible server you already have running; the two
+# examples below assume Ollama's and vLLM's own default ports respectively — adjust to your setup.
+export PIA_AI_PROVIDER=local
+export PIA_AI_MODEL=llama3
+export PIA_AI_ENDPOINT=http://localhost:11434/v1/chat/completions   # e.g. Ollama
+# export PIA_AI_ENDPOINT=http://localhost:8000/v1/chat/completions  # e.g. vLLM
+dotnet run --project src/Pia.Cli -- interpret samples/OrderSystem
+```
+
+If `PIA_AI_PROVIDER` selects a mode but a required variable is missing (`PIA_AI_API_KEY`/
+`PIA_AI_MODEL` for `openai`; `PIA_AI_MODEL`/`PIA_AI_ENDPOINT` for `local`), or the provider name isn't
+recognized, PIA prints one warning line to stderr and continues in offline mode — it never fails the
+command outright, and it never silently substitutes a different provider (a failed `local` config
+does not fall back to `openai`, or vice versa). An API key, when one is configured, is never written
+to generated documentation, analysis JSON, logs, or normal CLI output; it is sent only as the
+request's `Authorization: Bearer` header — and for `local` mode, that header is omitted entirely
+unless you explicitly set `PIA_AI_API_KEY`. A transient provider failure (rate limit, 5xx, connection
+refused, timeout) is retried up to 3 attempts total with a short bounded backoff; authentication
+failures and other 4xx errors are never retried.
+
+### Privacy: local vs. remote
+
+- **`mock`**: no network access at all.
+- **`local`**: PIA contacts only the exact URL you set in `PIA_AI_ENDPOINT`. If that URL points at a
+  server on your own machine or private network, your source-derived evidence (identifiers, file/line
+  references — never secret values, see below) never leaves it. **This is a consequence of the URL you
+  choose, not a guarantee PIA enforces** — if you set `PIA_AI_ENDPOINT` to a remote address while
+  `PIA_AI_PROVIDER=local`, PIA will contact that remote address exactly as `openai` mode would, since
+  the wire format and transport code are identical. Point `local` mode at your own machine if privacy
+  is the reason you're using it.
+- **`openai`**: contacts the configured remote endpoint (OpenAI or another hosted OpenAI-compatible
+  API), sending whatever evidence context the request builds.
+
+In every mode, `Pia.AI.Context.SecretRedactor` runs on evidence text before it reaches any AI request,
+and the Knowledge Graph itself never carries secret values (only names and file/line spans) — see
+[Security considerations](#security-considerations).
+
+### Troubleshooting local mode
+
+- **"PIA_AI_ENDPOINT is not set"** — expected: `local` mode has no default endpoint. Set it to your
+  server's OpenAI-compatible chat-completions URL.
+- **"AI provider call failed" / connection refused** — the configured local server isn't running, or
+  the endpoint/port is wrong. Confirm the server is up and reachable at that exact URL first (e.g.
+  `curl` it) before re-running PIA.
+- **Local server returns a non-OpenAI-shaped response** — PIA reports this as a malformed-response
+  warning rather than crashing; confirm your runtime actually exposes an OpenAI-compatible
+  `/chat/completions` route (some runtimes need a specific flag or a different port for it).
+- **Local mode seems to require a key** — it doesn't, by default. Only set `PIA_AI_API_KEY` if your
+  own server enforces one; otherwise leave it unset.
 
 ### Live smoke test (manual, opt-in only)
 
@@ -303,6 +439,44 @@ around it is never affected.
 
 Do not commit any credential, and do not paste one into a shared terminal/chat session — set it only
 in your own local shell environment for the duration of this manual check.
+
+### Manual validation: local mode (opt-in, requires a local OpenAI-compatible server)
+
+Automated tests never require Ollama, LM Studio, vLLM, or any other external local-model application —
+they use a fake HTTP handler or a real `HttpListener` bound to loopback instead. If you have a real
+local OpenAI-compatible runtime available, this procedure exercises the actual end-to-end path:
+
+```bash
+# 1. Start your local OpenAI-compatible model server (any runtime that exposes a
+#    /v1/chat/completions route) and note its URL and the model name it serves.
+
+# 2. Configure PIA for local mode — no API key needed unless your server requires one.
+export PIA_AI_PROVIDER=local
+export PIA_AI_MODEL=<your local model name>
+export PIA_AI_ENDPOINT=<your local server's OpenAI-compatible endpoint URL>
+# export PIA_AI_API_KEY=...   # only if your local server itself enforces a key
+
+# 3. Analyze the sample project (static analysis only — no AI call yet):
+dotnet run --project src/Pia.Cli -- analyze samples/OrderSystem
+
+# 4. Run whole-system architecture interpretation against the local model:
+dotnet run --project src/Pia.Cli -- interpret samples/OrderSystem
+
+# 5. Ask an architecture-aware question:
+dotnet run --project src/Pia.Cli -- ask samples/OrderSystem "What does OrderService depend on?"
+
+# 6. Generate the Software Architecture document (embeds the same interpretation):
+dotnet run --project src/Pia.Cli -- sa samples/OrderSystem
+```
+
+**What to confirm**: each command exits `0`; `interpret`/`sa` produce real prose from your local
+model, not the offline "no validated interpretation available" placeholder; every claim still carries
+a Confirmed/Inferred/Unknown status (a local model asserting something the Knowledge Graph doesn't
+support should show up as Unknown, exactly like a remote model would — this is
+`EvidenceValidator` running unconditionally, not something local mode can bypass); no API key (if you
+set one) appears anywhere in the output; and no network request reaches anywhere other than the
+`PIA_AI_ENDPOINT` you configured (a local server's own request log is the simplest way to confirm
+this).
 
 ## Architecture
 

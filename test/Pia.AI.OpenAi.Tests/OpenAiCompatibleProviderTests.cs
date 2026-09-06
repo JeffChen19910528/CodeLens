@@ -357,4 +357,167 @@ public class OpenAiCompatibleProviderTests
             o.Conclusion.Statement.Contains("Payments") && o.Conclusion.Status == Pia.AI.Reasoning.ConclusionStatus.Unknown);
         Assert.DoesNotContain(result.Confirmed, c => c.Statement.Contains("Payments"));
     }
+
+    // ---- Phase 9-1: local OpenAI-compatible provider mode ----
+    //
+    // "Local" reuses this exact class — only `providerName`/`requireApiKey` differ from "openai" mode.
+    // Every transport/parsing/retry code path above is already covered; these tests exercise the two
+    // behavioral differences (no API key required, Name surfaces as "Local") plus a representative
+    // slice of the failure modes against a real (never mocked) local-shaped configuration.
+
+    private static OpenAiCompatibleProvider CreateLocalProvider(FakeHandler handler, string? apiKey = null, string? endpoint = null) =>
+        new(new AIModelOptions("Local", "local-model", Endpoint: endpoint, ApiKey: apiKey), new HttpClient(handler),
+            providerName: "Local", requireApiKey: false);
+
+    [Fact]
+    public async Task LocalMode_NoApiKeyConfigured_SucceedsWithoutOne_AndSendsNoAuthorizationHeader()
+    {
+        var handler = new FakeHandler((_) => Task.FromResult(JsonResponse(HttpStatusCode.OK, SuccessBody)));
+        var provider = CreateLocalProvider(handler);
+
+        var response = await provider.CompleteAsync(SampleRequest());
+
+        Assert.Equal("the answer", response.Content);
+        Assert.Equal("Local", response.Provider);
+        Assert.Equal("Local", provider.Name);
+        Assert.Null(handler.Requests[0].Headers.Authorization);
+    }
+
+    [Fact]
+    public async Task LocalMode_WithOptionalApiKey_StillSendsItAsABearerHeader()
+    {
+        var handler = new FakeHandler((_) => Task.FromResult(JsonResponse(HttpStatusCode.OK, SuccessBody)));
+        var provider = CreateLocalProvider(handler, apiKey: "local-secret-token");
+
+        await provider.CompleteAsync(SampleRequest());
+
+        Assert.Equal("Bearer", handler.Requests[0].Headers.Authorization!.Scheme);
+        Assert.Equal("local-secret-token", handler.Requests[0].Headers.Authorization!.Parameter);
+    }
+
+    [Fact]
+    public async Task LocalMode_MalformedResponse_FailsSafely_NeverThrowsUnhandled()
+    {
+        var handler = new FakeHandler((_) => Task.FromResult(JsonResponse(HttpStatusCode.OK, "{ not valid json ]")));
+        var provider = CreateLocalProvider(handler);
+
+        var ex = await Assert.ThrowsAsync<AIProviderException>(() => provider.CompleteAsync(SampleRequest()));
+
+        Assert.Equal("Local", ex.Provider);
+        Assert.Contains("malformed", ex.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task LocalMode_HttpError_FailsSafely_WithAnActionableMessage()
+    {
+        var handler = new FakeHandler((_) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.BadRequest)));
+        var provider = CreateLocalProvider(handler);
+
+        var ex = await Assert.ThrowsAsync<AIProviderException>(() => provider.CompleteAsync(SampleRequest()));
+
+        Assert.Contains("400", ex.Message);
+    }
+
+    [Fact]
+    public async Task LocalMode_Timeout_FailsSafely_AfterBoundedRetries()
+    {
+        var handler = new FakeHandler((_) => throw new TaskCanceledException("simulated local server hang"));
+        var provider = CreateLocalProvider(handler);
+
+        var ex = await Assert.ThrowsAsync<AIProviderException>(() => provider.CompleteAsync(SampleRequest()));
+
+        Assert.Contains("timed out", ex.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(OpenAiCompatibleProvider.MaxAttempts, handler.CallCount);
+    }
+
+    [Fact]
+    public async Task LocalMode_ConnectionRefused_FailsSafely_NeverFabricatesAResponse()
+    {
+        // A real HttpClient (no fake handler) against a genuinely refused local loopback port —
+        // fully offline/deterministic, no real local model server required.
+        var options = new AIModelOptions("Local", "local-model", Endpoint: "http://127.0.0.1:1/v1/chat/completions");
+        using var provider = new OpenAiCompatibleProvider(options, providerName: "Local", requireApiKey: false);
+
+        var ex = await Assert.ThrowsAsync<AIProviderException>(() => provider.CompleteAsync(SampleRequest()));
+
+        Assert.Equal("Local", ex.Provider);
+    }
+
+    [Fact]
+    public async Task LocalMode_ResponseFlowsThroughSystemInterpretation_ConfirmedFactSurvives_FabricatedProjectRejected()
+    {
+        const string webModuleId = "module:Web/Web.csproj";
+        const string applicationModuleId = "module:Application/Application.csproj";
+        const string fabricatedModuleId = "module:Payments/Payments.csproj";
+
+        var envelope = $$"""
+            {
+              "model": "local-model",
+              "choices": [ { "message": { "role": "assistant", "content": "{ \"architecturalObservations\": [ { \"statement\": \"Web depends on Application.\", \"status\": \"Confirmed\", \"confidence\": \"High\", \"evidence\": [ { \"edgeSourceId\": \"{{webModuleId}}\", \"edgeTargetId\": \"{{applicationModuleId}}\", \"edgeKind\": \"DependsOn\" } ] }, { \"statement\": \"Web also depends on a Payments project.\", \"status\": \"Confirmed\", \"confidence\": \"High\", \"evidence\": [ { \"edgeSourceId\": \"{{webModuleId}}\", \"edgeTargetId\": \"{{fabricatedModuleId}}\", \"edgeKind\": \"DependsOn\" } ] } ], \"functionalAreas\": [], \"businessConcepts\": [] }" }, "finish_reason": "stop" } ]
+            }
+            """;
+
+        var handler = new FakeHandler((_) => Task.FromResult(JsonResponse(HttpStatusCode.OK, envelope)));
+        var provider = CreateLocalProvider(handler);
+
+        var graph = new Pia.Core.Models.KnowledgeGraph(
+            [
+                new Pia.Core.Models.KnowledgeNode(webModuleId, Pia.Core.Models.KnowledgeNodeKind.Module, "Web", null),
+                new Pia.Core.Models.KnowledgeNode(applicationModuleId, Pia.Core.Models.KnowledgeNodeKind.Module, "Application", null),
+            ],
+            [
+                new Pia.Core.Models.KnowledgeEdge(webModuleId, applicationModuleId, Pia.Core.Models.KnowledgeEdgeKind.DependsOn,
+                    Pia.Core.Models.Confidence.High, Pia.Core.Models.ResolutionStatus.Resolved, null),
+            ],
+            [], []);
+
+        var interpretationService = new Pia.AI.Interpretation.SystemInterpretationService(provider);
+        var result = await interpretationService.InterpretAsync(graph, "TestSolution");
+
+        Assert.Contains(result.ArchitecturalObservations, o =>
+            o.Conclusion.Statement.Contains("Web depends on Application") && o.Conclusion.Status == Pia.AI.Reasoning.ConclusionStatus.Confirmed);
+        Assert.Contains(result.ArchitecturalObservations, o =>
+            o.Conclusion.Statement.Contains("Payments") && o.Conclusion.Status == Pia.AI.Reasoning.ConclusionStatus.Unknown);
+        Assert.DoesNotContain(result.Confirmed, c => c.Statement.Contains("Payments"));
+    }
+
+    [Fact]
+    public async Task LocalMode_ArchitectureAwareAsk_DistinguishesConfirmedFromInferred()
+    {
+        const string webModuleId = "module:Web/Web.csproj";
+        const string applicationModuleId = "module:Application/Application.csproj";
+        const string infrastructureModuleId = "module:Infrastructure/Infrastructure.csproj";
+
+        var envelope = $$"""
+            {
+              "model": "local-model",
+              "choices": [ { "message": { "role": "assistant", "content": "{ \"answer\": \"Web depends on Application, which depends on Infrastructure.\", \"conclusions\": [ { \"statement\": \"Web depends on Application.\", \"status\": \"Confirmed\", \"confidence\": \"High\", \"evidence\": [ { \"edgeSourceId\": \"{{webModuleId}}\", \"edgeTargetId\": \"{{applicationModuleId}}\", \"edgeKind\": \"DependsOn\" } ] }, { \"statement\": \"This dependency chain is consistent with a layered architecture.\", \"status\": \"Inferred\", \"confidence\": \"Medium\", \"evidence\": [ { \"edgeSourceId\": \"{{webModuleId}}\", \"edgeTargetId\": \"{{applicationModuleId}}\", \"edgeKind\": \"DependsOn\" } ] } ] }" }, "finish_reason": "stop" } ]
+            }
+            """;
+
+        var handler = new FakeHandler((_) => Task.FromResult(JsonResponse(HttpStatusCode.OK, envelope)));
+        var provider = CreateLocalProvider(handler);
+
+        var graph = new Pia.Core.Models.KnowledgeGraph(
+            [
+                new Pia.Core.Models.KnowledgeNode(webModuleId, Pia.Core.Models.KnowledgeNodeKind.Module, "Web", null),
+                new Pia.Core.Models.KnowledgeNode(applicationModuleId, Pia.Core.Models.KnowledgeNodeKind.Module, "Application", null),
+                new Pia.Core.Models.KnowledgeNode(infrastructureModuleId, Pia.Core.Models.KnowledgeNodeKind.Module, "Infrastructure", null),
+            ],
+            [
+                new Pia.Core.Models.KnowledgeEdge(webModuleId, applicationModuleId, Pia.Core.Models.KnowledgeEdgeKind.DependsOn,
+                    Pia.Core.Models.Confidence.High, Pia.Core.Models.ResolutionStatus.Resolved, null),
+                new Pia.Core.Models.KnowledgeEdge(applicationModuleId, infrastructureModuleId, Pia.Core.Models.KnowledgeEdgeKind.DependsOn,
+                    Pia.Core.Models.Confidence.High, Pia.Core.Models.ResolutionStatus.Resolved, null),
+            ],
+            [], []);
+
+        var askService = new Pia.AI.Ask.SoftwareAskService(provider);
+        var result = await askService.AskAsync(graph, "What is the dependency direction?");
+
+        Assert.Equal(Pia.AI.Question.QuestionIntent.SystemOverview, result.Intent);
+        Assert.NotEqual(Pia.AI.Explanation.TargetResolutionKind.NotFound, result.ResolutionStatus);
+        Assert.Contains(result.Confirmed, c => c.Statement.Contains("Web depends on Application"));
+        Assert.Contains(result.Inferred, c => c.Statement.Contains("layered architecture"));
+    }
 }

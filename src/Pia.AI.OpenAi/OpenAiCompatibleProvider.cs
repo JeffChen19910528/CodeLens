@@ -15,6 +15,13 @@ namespace Pia.AI.OpenAi;
 /// in the solution — no HTTP/JSON-wire detail leaks past <see cref="CompleteAsync"/>, which returns
 /// only the provider-neutral <see cref="AIResponse"/> the rest of <c>Pia.AI</c> already expects.
 /// </summary>
+/// <remarks>
+/// Phase 9-1: this same class also backs the "local" provider mode — a local OpenAI-compatible model
+/// server is just another endpoint speaking this identical wire format, never a distinct SDK/vendor
+/// integration. <paramref name="requireApiKey"/>/<paramref name="providerName"/> (constructor) are the
+/// only two knobs that differ between the two modes; every transport/parsing/retry/timeout code path
+/// below is shared verbatim.
+/// </remarks>
 public sealed class OpenAiCompatibleProvider : IAIProvider, IDisposable
 {
     internal const string DefaultEndpoint = "https://api.openai.com/v1/chat/completions";
@@ -26,27 +33,42 @@ public sealed class OpenAiCompatibleProvider : IAIProvider, IDisposable
     private readonly AIModelOptions _options;
     private readonly HttpClient _httpClient;
     private readonly bool _ownsHttpClient;
+    private readonly bool _requireApiKey;
 
-    public string Name => "OpenAI";
+    public string Name { get; }
 
     /// <param name="httpClient">
     /// Injected for testing (a fake handler simulates the wire without any network access); when
     /// omitted a real <see cref="HttpClient"/> is created and owned (disposed with this provider).
     /// </param>
-    public OpenAiCompatibleProvider(AIModelOptions options, HttpClient? httpClient = null)
+    /// <param name="providerName">
+    /// Echoed onto <see cref="AIResponse.Provider"/> and into every error message — "OpenAI" for the
+    /// remote mode, "Local" for a local OpenAI-compatible endpoint (Phase 9-1). Purely cosmetic: it
+    /// never changes wire behavior.
+    /// </param>
+    /// <param name="requireApiKey">
+    /// When <c>false</c> (local mode), a missing <see cref="AIModelOptions.ApiKey"/> is not an error —
+    /// the request is simply sent with no <c>Authorization</c> header, since most local model servers
+    /// need none. If a key IS supplied even in this mode (a local endpoint that itself requires one),
+    /// it is still sent as a Bearer header exactly like remote mode.
+    /// </param>
+    public OpenAiCompatibleProvider(AIModelOptions options, HttpClient? httpClient = null, string providerName = "OpenAI", bool requireApiKey = true)
     {
         _options = options;
         _ownsHttpClient = httpClient is null;
         _httpClient = httpClient ?? new HttpClient();
         _httpClient.Timeout = TimeSpan.FromSeconds(options.TimeoutSeconds is > 0 ? options.TimeoutSeconds.Value : DefaultTimeoutSeconds);
+        Name = providerName;
+        _requireApiKey = requireApiKey;
     }
 
     public async Task<AIResponse> CompleteAsync(AIRequest request, CancellationToken cancellationToken = default)
     {
-        if (string.IsNullOrWhiteSpace(_options.ApiKey))
+        var hasApiKey = !string.IsNullOrWhiteSpace(_options.ApiKey);
+        if (_requireApiKey && !hasApiKey)
         {
             // Never included in the message: only the fact that a key is missing, never its value.
-            throw new AIProviderException(Name, "No API key configured for the OpenAI provider.");
+            throw new AIProviderException(Name, $"No API key configured for the {Name} provider.");
         }
 
         var endpoint = string.IsNullOrWhiteSpace(_options.Endpoint) ? DefaultEndpoint : _options.Endpoint;
@@ -63,7 +85,12 @@ public sealed class OpenAiCompatibleProvider : IAIProvider, IDisposable
                 {
                     Content = JsonContent.Create(payload),
                 };
-                httpRequest.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _options.ApiKey);
+                if (hasApiKey)
+                {
+                    // Local mode: only attached when the user actually configured a key — most local
+                    // model servers need none, and never sending one avoids leaking a placeholder.
+                    httpRequest.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _options.ApiKey);
+                }
 
                 httpResponse = await _httpClient.SendAsync(httpRequest, cancellationToken).ConfigureAwait(false);
             }

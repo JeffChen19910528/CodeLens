@@ -126,8 +126,11 @@ dotnet run --project src/Pia.Cli -- package samples/OrderSystem --output ./pia-o
 - C#/SQL 以外的語言（Java、Python、JS/TS 等）
 - T-SQL 以外的 SQL 方言（PostgreSQL、MySQL、Oracle）
 - Web UI、外掛架構，或互動式圖表編輯
-- 只內建一個真實 AI 供應商（OpenAI 相容的 HTTP 端點）；需透過環境變數選擇性啟用，
-  離線模式仍是預設行為——詳見下方 [AI 架構](#ai-架構)
+- 不內建任何 AI 供應商 SDK。`Pia.AI.OpenAi.OpenAiCompatibleProvider` 只會說
+  OpenAI 相容的 HTTP 傳輸格式——遠端（`openai`）與本機（`local`）兩種供應商
+  模式都共用這一個類別；不含任何供應商 SDK，也不會綁定或內嵌任何特定的本機
+  模型執行環境（Ollama、LM Studio、vLLM 等）。三種模式皆需透過環境變數選擇性
+  啟用，離線模式（`mock`）仍是預設行為——詳見下方 [AI 架構](#ai-架構)
 - 不使用 MSBuild 載入專案、不解析 NuGet 套件參考，也不做跨方案（solution）分析；
   專案探索是直接解析 `.csproj`/`.sln`/`.slnx` 內容，而非呼叫 MSBuild
 
@@ -156,8 +159,12 @@ dotnet run --project src/Pia.Cli -- package samples/OrderSystem --output ./pia-o
 - **不支援自包含「單一檔案」發布**（`-p:PublishSingleFile=true`），會在執行時
   導致 C#/SQL 分析失敗（`The value cannot be an empty string`）——原因與可行的
   兩種發布模式請見下方 [發布產物](#發布產物)。
-- **只內建一個真實 AI 供應商**（OpenAI 相容的 HTTP 端點）；未實作 Anthropic
-  或其他供應商的 SDK。
+- **只實作了 OpenAI 相容的 HTTP 傳輸格式**（`openai` 與 `local` 兩種模式皆共用）；
+  未實作 Anthropic 或其他供應商專屬的 SDK。
+- **PIA 不會驗證 `local` 模式的端點是否真的在本機。** `PIA_AI_ENDPOINT`
+  就只是一個網址——如果你把 local 模式指向一個遠端位址，PIA 會像 `openai`
+  模式一樣照樣連線過去。「本機」描述的是預期的部署方式（在你自己的機器或
+  私有網路上執行的 OpenAI 相容伺服器），而不是 PIA 能從網址本身強制驗證的事。
 - C#/SQL 以外的語言，以及 T-SQL 以外的 SQL 方言，皆不進行分析（同上）。
 
 ## 安全性考量
@@ -213,21 +220,108 @@ dotnet publish src/Pia.Cli -c Release -r <RID> --self-contained true -o ./publis
 是透過 `Assembly.Location` 來解析 BCL 參考組件，而在單一檔案封裝內
 `Assembly.Location` 一律回傳空字串（這是 .NET 已知的單一檔案發布限制，
 發布時會出現 `IL3000` 警告）——在單一檔案發布模式下，每一個分析類指令
-在執行時都會失敗。這是已知且經驗證的限制，並非疏忽；請改用上方兩種模式之一。
+在執行時都會失敗。這是已知且經驗證的限制，並非疏忽；請改用上方兩種模式之一
+——包括下方的發布腳本，它也絕不會傳入 `PublishSingleFile=true`。
+
+### 預先建置好的發布套件（給非開發者使用）
+
+如果有人給你一個 `pia-1.0.0-win-x64` 或 `pia-1.0.0-linux-x64` 資料夾（或它的
+壓縮檔），你**不需要**另外安裝 .NET SDK 或 .NET 執行環境——這個資料夾是
+**自包含（self-contained）**建置版本，本身已內含執行所需的執行環境。
+
+**Windows：**
+1. 把 `pia-1.0.0-win-x64` 資料夾解壓縮／複製到任何位置。
+2. 在該資料夾中開啟終端機（命令提示字元或 PowerShell）。
+3. 執行 `pia.exe --version`——應該會印出 `pia 1.0.0`。接著可執行
+   `pia.exe --help` 查看完整指令清單。
+4. 分析專案：`pia.exe package C:\你的專案路徑 --output C:\輸出路徑`。
+
+**Linux：**
+1. 把 `pia-1.0.0-linux-x64` 資料夾解壓縮到任何位置。
+2. `cd` 進入該資料夾，執行一次 `chmod +x pia`（有些解壓縮工具不會保留
+   可執行權限位元）。
+3. 執行 `./pia --version`——應該會印出 `pia 1.0.0`。接著可執行
+   `./pia --help` 查看完整指令清單。
+4. 分析專案：`./pia package /你的專案路徑 --output /輸出路徑`。
+
+以上所有操作都不需要任何 AI 供應商——每個指令都能完全離線執行
+（詳見下方 [AI 架構](#ai-架構)），除非你自己明確設定了供應商。
+
+### 從原始碼建置發布版本：`scripts/release.sh`
+
+`scripts/release.sh` 是本版本庫的發布建置機制——一個小巧的 Bash 腳本
+（在 Windows 上可透過 Git Bash 執行，在 Linux/macOS 上則原生可用），
+會包裝上方那些 `dotnet publish` 指令，再加上命名慣例、驗證，以及煙霧測試，
+不會引入任何其他建置工具、安裝程式框架，或第三方相依套件。
+
+```bash
+# 只驗證工具/設定是否就緒（速度快、不會發布——可以在任何地方安全執行，例如 CI）：
+scripts/release.sh --check
+
+# 建置兩個發布目標（需要幾分鐘；每個自包含產物約 100MB）：
+scripts/release.sh
+```
+
+`scripts/release.sh`（不帶任何參數）會依序執行下列步驟，一遇到問題就會
+立即以明確的方式失敗（非零結束碼、清楚的 `[release] ERROR: ...` 訊息），
+而不是產生一個殘缺或悄悄壞掉的產物：
+
+1. 驗證 `dotnet` 是否在 `PATH` 上。
+2. 從 `Directory.Build.props` 讀取版本號——這是**唯一**的版本來源；
+   腳本絕不會寫死或重複這個版本號。
+3. 以自包含、多檔案模式發布 `win-x64`，輸出到 `release/pia-<版本>-win-x64/`。
+4. 以自包含、多檔案模式發布 `linux-x64`，輸出到 `release/pia-<版本>-linux-x64/`。
+5. 驗證每個產物資料夾中都存在預期的可執行檔，且沒有任何開發專用或原始碼檔案
+   （`CLAUDE.md`、`Skill.md`、`*.cs`、`*.sql`）不小心被打包進去。
+6. 執行真實的煙霧測試（`--version`、`--help`、`analyze`、`package`，
+   全部針對 `samples/OrderSystem` 執行，並使用離線的 `MockAIProvider`——
+   絕不需要，也絕不會用到任何 AI 憑證），但**只會針對與目前執行腳本的主機
+   作業系統相符的那個產物**執行——因為腳本無法執行另一種作業系統的執行檔，
+   遇到這種情況時它會明確印出（`Skipping <rid> smoke checks...`），
+   而不是假裝已經驗證過。
+7. 印出解析出的版本號，以及每個已發布產物資料夾的路徑。
+
+`release/` 輸出目錄與 `bin/`/`obj/` 是隔離的（已加入 `.gitignore`，
+每次執行都會先刪除再重新建立），也不需要任何開發者專屬檔案、工作目錄狀態，
+或環境設定——只要安裝好 .NET SDK，從一份乾淨的簽出（clean checkout）就能執行。
+執行環境獨立性（不需要另外安裝 .NET 執行環境）已透過從 `PATH` 中移除
+`dotnet` 後仍能執行已發布的產物來直接驗證；決定性則是透過對同一個產物、
+針對同一個專案執行兩次 `analyze`，並逐位元組比對產生的 `analysis/*.json`
+來驗證（結果完全相同，符合預期——詳見[支援的功能](#支援的功能)）。
+但本專案並未宣稱編譯出的執行檔本身具備逐位元組（byte-for-byte）
+可重現性——.NET SDK 本身的發布流程並不保證這一點，本專案也沒有嘗試
+強制達成它。
+
+若要把這個腳本擴充到另一個執行環境識別碼（例如 `osx-arm64`），只需要在
+它的 `RIDS` 陣列中加一行——發布/驗證/煙霧測試的邏輯已經可以直接套用到
+任何有快取（或可還原）執行環境套件的 RID。
 
 ## AI 架構
 
 PIA 的知識圖譜與其後每一份文件，完全僅由靜態分析產生——執行任何指令都不需要
 AI 供應商。供應商抽象層（`Pia.AI.IAIProvider`）是真實且可替換的；決定性、
-不連網路的 `MockAIProvider` 永遠可作為離線備援，而真實的 HTTP 供應商
-（`Pia.AI.OpenAi.OpenAiCompatibleProvider`）則可透過設定啟用（見下方）。
+不連網路的 `MockAIProvider` 永遠可作為離線備援。另外還有兩種模式會透過 HTTP
+連線到真實模型，且都共用同一個類別 `Pia.AI.OpenAi.OpenAiCompatibleProvider`——
+它只會說 OpenAI 相容的 Chat Completions 傳輸格式，因此實際會連到哪一台伺服器
+完全由 `PIA_AI_ENDPOINT` 決定，而不是靠任何供應商專屬的 SDK：
+
+- **`openai`**——遠端的 OpenAI 相容端點（OpenAI 本身、Azure OpenAI 的相容路由，
+  或任何其他託管的 OpenAI 相容 API）。需要 API 金鑰。
+- **`local`**——你自己架設的 OpenAI 相容端點（例如 Ollama、LM Studio、vLLM、
+  llama.cpp 的伺服器，或任何其他有提供 OpenAI 相容 `/chat/completions`
+  路由的本機執行環境）。預設不需要 API 金鑰。**PIA 不會內建、安裝，或正式背書
+  任何特定的本機執行環境**——你自行提供伺服器與其端點網址，PIA 只會用標準的
+  傳輸格式與它溝通。
+
 使用 AI 詮釋的指令（`pia interpret`、`pia processes`、`pia understand`，
 以及文件套件中的業務語意章節）會使用目前生效的供應商；若未設定供應商，
-它們會誠實回報「沒有經過驗證的詮釋結果」，而非憑空捏造。不論使用哪一種供應商，
-AI 提出的每一項論述在顯示之前都會對照知識圖譜進行驗證——引用不存在證據的論述
+它們會誠實回報「沒有經過驗證的詮釋結果」，而非憑空捏造。**不論選擇哪一種
+供應商模式，信任邊界都不會改變**：不管答案來自 `mock`、`openai`，還是
+`local`——包括在你自己機器上執行的模型——AI 提出的每一項論述在顯示之前，
+都會由同一個 `EvidenceValidator` 對照知識圖譜進行驗證。引用不存在證據的論述
 會被降級為 Unknown，絕不會被默默信任；供應商發生錯誤（逾時、HTTP 錯誤、
-回應格式錯誤）也絕不會讓分析當機——會降級為同樣誠實的「無法使用」結果，
-並附上說明原因的警告。
+回應格式錯誤、連線被拒）也絕不會讓分析當機，也絕不會自動切換到另一個
+供應商——會降級為同樣誠實的「無法使用」結果，並附上說明原因的警告。
 
 ### 設定真實的 AI 供應商
 
@@ -235,25 +329,71 @@ AI 提出的每一項論述在顯示之前都會對照知識圖譜進行驗證�
 
 | 變數                       | 是否必要 | 說明                                                                          |
 |---------------------------|----------|-------------------------------------------------------------------------------|
-| `PIA_AI_PROVIDER`          | 是       | 設為 `openai` 以啟用真實供應商。未設定（或設為 `none`/`mock`）則維持離線模式。 |
-| `PIA_AI_API_KEY`           | 是       | API 憑證。**絕不要**以 CLI 參數傳遞——只會讀取環境變數。                        |
-| `PIA_AI_MODEL`             | 是       | 要請求的模型名稱（例如 `gpt-4o-mini`）。                                        |
-| `PIA_AI_ENDPOINT`          | 否       | 覆寫預設的 `https://api.openai.com/v1/chat/completions`——可指向 Azure OpenAI 的相容路由，或本機模型伺服器（Ollama、LM Studio、vLLM 等），因為它們使用相同的傳輸格式。 |
+| `PIA_AI_PROVIDER`          | 是       | 設為 `openai` 或 `local` 以啟用真實供應商。未設定（或設為 `none`/`mock`）則維持離線模式。 |
+| `PIA_AI_API_KEY`           | `openai`：是。`local`：否（選用）。 | 憑證。**絕不要**以 CLI 參數傳遞——只會讀取環境變數。若使用 `local`，僅在你自己的伺服器要求金鑰時才設定；若有設定，仍會像 `openai` 模式一樣以 Bearer 標頭傳送。 |
+| `PIA_AI_MODEL`             | 是       | 要請求的模型名稱（`openai` 例如 `gpt-4o-mini`；`local` 則是你本機伺服器所提供的模型名稱，例如 `llama3` 或 `qwen2.5-coder`）。 |
+| `PIA_AI_ENDPOINT`          | `openai`：否。`local`：**是**。 | 對 `openai` 而言，可覆寫預設的 `https://api.openai.com/v1/chat/completions`（例如指向 Azure OpenAI 的相容路由）。對 `local` 而言，**沒有預設值**——你必須明確指定自己伺服器的網址；PIA 刻意不去猜測任何特定本機執行環境的連接埠/路徑，這樣才能只綁定傳輸格式，而不綁定任何一家廠商的工具。 |
 | `PIA_AI_TIMEOUT_SECONDS`   | 否       | 每次請求的逾時秒數（預設 60）。                                                 |
 
 ```bash
+# 遠端 OpenAI 相容供應商
 export PIA_AI_PROVIDER=openai
 export PIA_AI_API_KEY=sk-...
 export PIA_AI_MODEL=gpt-4o-mini
 dotnet run --project src/Pia.Cli -- interpret samples/OrderSystem
 ```
 
-若設定了 `PIA_AI_PROVIDER=openai`，但 `PIA_AI_API_KEY` 或 `PIA_AI_MODEL`
-缺漏，或值無法辨識，PIA 會印出一行警告到 stderr 並繼續以離線模式執行——
-絕不會直接讓指令失敗。API 金鑰絕不會寫入產生的文件、分析 JSON、記錄檔，
-或一般 CLI 輸出；它只會作為請求的 `Authorization: Bearer` 標頭傳送。
-暫時性的供應商錯誤（速率限制、5xx）最多會重試 3 次，並附有短暫的限定退避時間；
-驗證失敗與其他 4xx 錯誤絕不會重試。
+```bash
+# 本機 OpenAI 相容供應商——不需要 API 金鑰，也不需要付費給雲端服務。
+# 把 PIA_AI_ENDPOINT 指向你已經在跑的任何 OpenAI 相容伺服器；下面兩個範例分別
+# 假設使用 Ollama 與 vLLM 各自的預設連接埠——請依你自己的環境調整。
+export PIA_AI_PROVIDER=local
+export PIA_AI_MODEL=llama3
+export PIA_AI_ENDPOINT=http://localhost:11434/v1/chat/completions   # 例如 Ollama
+# export PIA_AI_ENDPOINT=http://localhost:8000/v1/chat/completions  # 例如 vLLM
+dotnet run --project src/Pia.Cli -- interpret samples/OrderSystem
+```
+
+若 `PIA_AI_PROVIDER` 選擇了某個模式，但缺少必要變數
+（`openai` 缺 `PIA_AI_API_KEY`/`PIA_AI_MODEL`；`local` 缺
+`PIA_AI_MODEL`/`PIA_AI_ENDPOINT`），或供應商名稱無法辨識，
+PIA 會印出一行警告到 stderr 並繼續以離線模式執行——絕不會直接讓指令失敗，
+也絕不會默默改用另一個供應商（`local` 設定失敗不會退回 `openai`，反之亦然）。
+若有設定 API 金鑰，它絕不會寫入產生的文件、分析 JSON、記錄檔，或一般 CLI
+輸出；它只會作為請求的 `Authorization: Bearer` 標頭傳送——而在 `local` 模式下，
+除非你明確設定 `PIA_AI_API_KEY`，否則這個標頭根本不會出現。暫時性的供應商
+錯誤（速率限制、5xx、連線被拒、逾時）最多會重試 3 次，並附有短暫的限定退避
+時間；驗證失敗與其他 4xx 錯誤絕不會重試。
+
+### 隱私：本機與遠端的差異
+
+- **`mock`**：完全不會連網路。
+- **`local`**：PIA 只會連到你在 `PIA_AI_ENDPOINT` 設定的那個確切網址。若該網址
+  指向你自己機器或私有網路上的伺服器，你的原始碼衍生證據（識別項、檔案/行號
+  參照——絕不含機密值，見下方）就不會離開那台機器。**但這是你所選網址的結果，
+  而不是 PIA 強制保證的事**——如果你在 `PIA_AI_PROVIDER=local` 的情況下，把
+  `PIA_AI_ENDPOINT` 設成遠端位址，PIA 會像 `openai` 模式一樣照樣連線過去，
+  因為傳輸格式與程式碼完全相同。如果隱私是你使用 `local` 模式的理由，
+  請把它指向你自己的機器。
+- **`openai`**：會連到設定的遠端端點（OpenAI 或其他託管的 OpenAI 相容 API），
+  並傳送請求所建立的證據內容。
+
+不論哪一種模式，`Pia.AI.Context.SecretRedactor` 都會先處理證據文字，才會送進
+任何 AI 請求；知識圖譜本身也絕不會攜帶機密值（只有名稱與檔案/行號範圍）——
+詳見[安全性考量](#安全性考量)。
+
+### 本機模式疑難排解
+
+- **「PIA_AI_ENDPOINT is not set」**——這是預期行為：`local` 模式沒有預設端點。
+  請將它設為你伺服器的 OpenAI 相容 chat-completions 網址。
+- **「AI provider call failed」／連線被拒**——設定的本機伺服器沒有在執行，
+  或端點/連接埠設錯了。請先確認伺服器確實在該網址上執行且可連線（例如用
+  `curl` 測試），再重新執行 PIA。
+- **本機伺服器回傳非 OpenAI 格式的回應**——PIA 會回報為格式錯誤警告，而不會
+  當機；請確認你的執行環境確實有開放 OpenAI 相容的 `/chat/completions`
+  路由（有些執行環境需要特定參數或不同連接埠才會開啟）。
+- **看起來 local 模式需要金鑰**——預設不需要。只有在你自己的伺服器強制要求
+  金鑰時才需要設定 `PIA_AI_API_KEY`；否則請保持未設定。
 
 ### 即時煙霧測試（手動、選擇性執行）
 
@@ -297,6 +437,45 @@ Overview）包含真實、有證據引用的觀察（直接的專案/類別依�
 
 請勿提交任何憑證，也不要把憑證貼到共用的終端機/聊天視窗——僅在你自己的本機
 shell 環境變數中設定，且只在這次手動檢查期間有效即可。
+
+### 手動驗證：本機模式（選擇性執行，需要一個本機的 OpenAI 相容伺服器）
+
+自動化測試絕不需要 Ollama、LM Studio、vLLM，或任何其他外部的本機模型應用程式——
+它們改用假的 HTTP 處理器，或是綁定在 loopback 上的真實 `HttpListener`。
+如果你手邊有真實的本機 OpenAI 相容執行環境，可以用下列流程驗證真正的
+端對端路徑：
+
+```bash
+# 1. 啟動你的本機 OpenAI 相容模型伺服器（任何有提供 /v1/chat/completions
+#    路由的執行環境皆可），並記下它的網址與提供的模型名稱。
+
+# 2. 設定 PIA 使用本機模式——除非你的伺服器要求金鑰，否則不需要 API 金鑰。
+export PIA_AI_PROVIDER=local
+export PIA_AI_MODEL=<你的本機模型名稱>
+export PIA_AI_ENDPOINT=<你本機伺服器的 OpenAI 相容端點網址>
+# export PIA_AI_API_KEY=...   # 只有在你的本機伺服器本身要求金鑰時才設定
+
+# 3. 分析範例專案（純靜態分析，尚未呼叫 AI）：
+dotnet run --project src/Pia.Cli -- analyze samples/OrderSystem
+
+# 4. 對本機模型執行全系統架構詮釋：
+dotnet run --project src/Pia.Cli -- interpret samples/OrderSystem
+
+# 5. 提出一個架構相關的問題：
+dotnet run --project src/Pia.Cli -- ask samples/OrderSystem "What does OrderService depend on?"
+
+# 6. 產生軟體架構文件（會嵌入相同的詮釋結果）：
+dotnet run --project src/Pia.Cli -- sa samples/OrderSystem
+```
+
+**需要確認的事項**：每個指令都以 `0` 結束；`interpret`/`sa` 產生的是來自你
+本機模型的真實文字，而不是離線模式的「沒有經過驗證的詮釋結果」預設訊息；
+每一項論述仍然標示 Confirmed/Inferred/Unknown 狀態（若本機模型斷言了知識
+圖譜不支援的內容，應該會顯示為 Unknown，就跟遠端模型一樣——這是
+`EvidenceValidator` 無條件執行的結果，local 模式無法繞過它）；若你有設定
+API 金鑰，它絕不會出現在任何輸出中；而且沒有任何網路請求會送到你設定的
+`PIA_AI_ENDPOINT` 以外的地方（檢查本機伺服器自己的請求紀錄是確認這點最簡單
+的方式）。
 
 ## 架構
 

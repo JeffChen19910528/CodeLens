@@ -1,4 +1,6 @@
 using System.Diagnostics;
+using System.Net;
+using System.Text;
 using Xunit;
 
 namespace Pia.Cli.Tests;
@@ -156,6 +158,176 @@ public class AiProviderConfigurationTests
             Assert.DoesNotContain("Bearer", stdOut);
             Assert.DoesNotContain("Authorization", stdOut);
         }
+    }
+
+    // ---- Phase 9-1: local OpenAI-compatible provider mode ----
+    //
+    // "local" is selected/validated by the exact same `AiProviderFactory.TryCreateConfiguredProvider`
+    // this whole file already exercises for "openai" — these tests cover the two behavioral
+    // differences (no API key required; PIA_AI_ENDPOINT is mandatory, with no vendor-coupled default)
+    // plus a genuine, fully-offline end-to-end round trip against a real HttpListener bound to
+    // loopback (never a real local model runtime — matches this project's "no external local model
+    // software required for automated tests" rule).
+
+    private static (HttpListener Listener, string Endpoint) StartLoopbackOpenAiServer(string responseJson)
+    {
+        var listener = new HttpListener();
+        var port = GetFreeLoopbackPort();
+        var prefix = $"http://127.0.0.1:{port}/";
+        listener.Prefixes.Add(prefix);
+        listener.Start();
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                var context = await listener.GetContextAsync();
+                var bytes = Encoding.UTF8.GetBytes(responseJson);
+                context.Response.ContentType = "application/json";
+                context.Response.ContentLength64 = bytes.Length;
+                await context.Response.OutputStream.WriteAsync(bytes);
+                context.Response.OutputStream.Close();
+            }
+            catch (Exception) when (!listener.IsListening)
+            {
+                // Listener was stopped/disposed before a request arrived (e.g. a misconfiguration
+                // test that never sends one) — nothing to do.
+            }
+        });
+
+        return (listener, prefix + "v1/chat/completions");
+    }
+
+    private static int GetFreeLoopbackPort()
+    {
+        var socket = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
+        socket.Start();
+        var port = ((IPEndPoint)socket.LocalEndpoint).Port;
+        socket.Stop();
+        return port;
+    }
+
+    [Fact]
+    public void LocalProvider_ConfiguredWithModelAndEndpoint_NoApiKey_MakesARealCallAndSucceeds()
+    {
+        const string successBody = """
+            {
+              "model": "local-model",
+              "choices": [ { "message": { "role": "assistant", "content": "{}" }, "finish_reason": "stop" } ]
+            }
+            """;
+        var (listener, endpoint) = StartLoopbackOpenAiServer(successBody);
+        try
+        {
+            var env = new Dictionary<string, string?>
+            {
+                ["PIA_AI_PROVIDER"] = "local",
+                ["PIA_AI_MODEL"] = "local-model",
+                ["PIA_AI_ENDPOINT"] = endpoint,
+            };
+            var (exitCode, stdOut, stdErr) = Run(env, "interpret", SampleProjectPath());
+
+            Assert.Equal(0, exitCode);
+            Assert.DoesNotContain("Warning:", stdOut);
+            Assert.DoesNotContain("Warning:", stdErr);
+            Assert.DoesNotContain("Unhandled exception", stdOut + stdErr);
+        }
+        finally
+        {
+            listener.Stop();
+            listener.Close();
+        }
+    }
+
+    [Fact]
+    public void LocalProvider_MissingEndpoint_FallsBackHonestly_NoDefaultIsGuessed()
+    {
+        var env = new Dictionary<string, string?> { ["PIA_AI_PROVIDER"] = "local", ["PIA_AI_MODEL"] = "local-model" };
+        var (exitCode, stdOut, stdErr) = Run(env, "interpret", SampleProjectPath());
+
+        Assert.Equal(0, exitCode);
+        Assert.Contains("PIA_AI_ENDPOINT is not set", stdOut + stdErr);
+        Assert.DoesNotContain("Unhandled exception", stdOut + stdErr);
+    }
+
+    [Fact]
+    public void LocalProvider_MissingModel_FallsBackHonestly_NeverCrashes()
+    {
+        var env = new Dictionary<string, string?> { ["PIA_AI_PROVIDER"] = "local", ["PIA_AI_ENDPOINT"] = "http://127.0.0.1:1/v1/chat/completions" };
+        var (exitCode, stdOut, stdErr) = Run(env, "interpret", SampleProjectPath());
+
+        Assert.Equal(0, exitCode);
+        Assert.Contains("PIA_AI_MODEL is not set", stdOut + stdErr);
+    }
+
+    [Fact]
+    public void LocalProvider_NoApiKeyConfigured_NeverProducesAMissingKeyWarning()
+    {
+        // Deliberately points at an unroutable port so no real network access is needed: the
+        // assertion is about which warning is (and is NOT) printed, not about a successful call.
+        var env = new Dictionary<string, string?>
+        {
+            ["PIA_AI_PROVIDER"] = "local",
+            ["PIA_AI_MODEL"] = "local-model",
+            ["PIA_AI_ENDPOINT"] = "http://127.0.0.1:1/v1/chat/completions",
+        };
+        var (exitCode, stdOut, stdErr) = Run(env, "interpret", SampleProjectPath());
+
+        Assert.Equal(0, exitCode);
+        Assert.DoesNotContain("API_KEY", stdOut + stdErr);
+        Assert.DoesNotContain("API key", stdOut + stdErr);
+    }
+
+    [Fact]
+    public void LocalProvider_UnroutableEndpoint_DegradesHonestly_NoCrash_NoKeyLeak_EvenWhenAKeyWasSupplied()
+    {
+        var env = new Dictionary<string, string?>
+        {
+            ["PIA_AI_PROVIDER"] = "local",
+            ["PIA_AI_MODEL"] = "local-model",
+            ["PIA_AI_ENDPOINT"] = "http://127.0.0.1:1/v1/chat/completions",
+            ["PIA_AI_API_KEY"] = FakeApiKey,
+        };
+        var (exitCode, stdOut, stdErr) = Run(env, "interpret", SampleProjectPath());
+
+        Assert.Equal(0, exitCode);
+        Assert.Contains("AI provider call failed", stdOut + stdErr);
+        Assert.DoesNotContain("Unhandled exception", stdOut + stdErr);
+        Assert.DoesNotContain(FakeApiKey, stdOut);
+        Assert.DoesNotContain(FakeApiKey, stdErr);
+    }
+
+    [Fact]
+    public void LocalProvider_UnknownProviderStillMentionsLocal_InTheWarning()
+    {
+        var env = new Dictionary<string, string?> { ["PIA_AI_PROVIDER"] = "not-a-real-provider" };
+        var (exitCode, stdOut, stdErr) = Run(env, "interpret", SampleProjectPath());
+
+        Assert.Equal(0, exitCode);
+        Assert.Contains("'openai' or 'local'", stdOut + stdErr);
+    }
+
+    [Fact]
+    public void LocalProviderConfiguration_SelectionIsDeterministic_AcrossRepeatedRuns()
+    {
+        var env = new Dictionary<string, string?> { ["PIA_AI_PROVIDER"] = "local", ["PIA_AI_MODEL"] = "local-model" };
+
+        var first = Run(env, "interpret", SampleProjectPath());
+        var second = Run(env, "interpret", SampleProjectPath());
+
+        Assert.Equal(first.ExitCode, second.ExitCode);
+        Assert.Equal(first.StdOut, second.StdOut);
+    }
+
+    [Fact]
+    public void ExistingOpenAiProvider_ConfigurationBehavior_IsUnchangedByLocalModeAddition()
+    {
+        // Phase 9-1 regression: adding "local" must not alter "openai"'s own validation order/wording.
+        var env = new Dictionary<string, string?> { ["PIA_AI_PROVIDER"] = "openai", ["PIA_AI_MODEL"] = "gpt-test" };
+        var (exitCode, stdOut, stdErr) = Run(env, "interpret", SampleProjectPath());
+
+        Assert.Equal(0, exitCode);
+        Assert.Contains("PIA_AI_API_KEY is not set", stdOut + stdErr);
     }
 
     private static string FindCliDll()

@@ -27,6 +27,9 @@ public sealed class OpenAiCompatibleProvider : IAIProvider, IDisposable
     internal const string DefaultEndpoint = "https://api.openai.com/v1/chat/completions";
     private const int DefaultTimeoutSeconds = 60;
 
+    /// <summary>A chat completion is a few KB–MB of JSON; anything larger is a misbehaving/hostile endpoint, not a model reply.</summary>
+    internal const long MaxResponseBytes = 16L * 1024 * 1024;
+
     /// <summary>1 initial attempt + up to 2 retries on a transient (5xx/429) failure — bounded, never unbounded (Phase 8-1 "Performance").</summary>
     internal const int MaxAttempts = 3;
 
@@ -56,7 +59,11 @@ public sealed class OpenAiCompatibleProvider : IAIProvider, IDisposable
     {
         _options = options;
         _ownsHttpClient = httpClient is null;
-        _httpClient = httpClient ?? new HttpClient();
+        // No auto-redirect: a 3xx must never silently carry the request (and its Bearer credential) to another host.
+        _httpClient = httpClient ?? new HttpClient(new HttpClientHandler { AllowAutoRedirect = false })
+        {
+            MaxResponseContentBufferSize = MaxResponseBytes,
+        };
         _httpClient.Timeout = TimeSpan.FromSeconds(options.TimeoutSeconds is > 0 ? options.TimeoutSeconds.Value : DefaultTimeoutSeconds);
         Name = providerName;
         _requireApiKey = requireApiKey;
@@ -72,6 +79,7 @@ public sealed class OpenAiCompatibleProvider : IAIProvider, IDisposable
         }
 
         var endpoint = string.IsNullOrWhiteSpace(_options.Endpoint) ? DefaultEndpoint : _options.Endpoint;
+        EnsureEndpointIsSafe(endpoint, hasApiKey);
         var payload = BuildPayload(request, _options);
 
         Exception? lastTransientFailure = null;
@@ -128,6 +136,16 @@ public sealed class OpenAiCompatibleProvider : IAIProvider, IDisposable
                     throw new AIProviderException(Name, $"Authentication with the AI provider failed (HTTP {(int)httpResponse.StatusCode}).");
                 }
 
+                if ((int)httpResponse.StatusCode is >= 300 and < 400)
+                {
+                    throw new AIProviderException(Name, $"The AI provider endpoint responded with a redirect (HTTP {(int)httpResponse.StatusCode}); redirects are not followed.");
+                }
+
+                if (httpResponse.Content.Headers.ContentLength is > MaxResponseBytes)
+                {
+                    throw new AIProviderException(Name, "The AI provider response exceeded the maximum allowed size.");
+                }
+
                 if (!httpResponse.IsSuccessStatusCode)
                 {
                     var isTransient = (int)httpResponse.StatusCode >= 500 || httpResponse.StatusCode == HttpStatusCode.TooManyRequests;
@@ -147,6 +165,23 @@ public sealed class OpenAiCompatibleProvider : IAIProvider, IDisposable
         }
 
         throw new AIProviderException(Name, "Request to the AI provider failed after retries.", lastTransientFailure);
+    }
+
+    /// <summary>
+    /// A Bearer credential must never travel in cleartext, and only http(s) is a valid transport.
+    /// Plain http is allowed only for loopback hosts (a local model server on this machine), or when no credential is sent.
+    /// </summary>
+    internal void EnsureEndpointIsSafe(string endpoint, bool hasApiKey)
+    {
+        if (!Uri.TryCreate(endpoint, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https"))
+        {
+            throw new AIProviderException(Name, "The AI provider endpoint must be an absolute http(s) URL.");
+        }
+
+        if (uri.Scheme == "http" && hasApiKey && !uri.IsLoopback)
+        {
+            throw new AIProviderException(Name, "Refusing to send an API key over plain http to a non-loopback endpoint; use https.");
+        }
     }
 
     private static Task DelayBeforeRetryAsync(int attempt, CancellationToken cancellationToken) =>

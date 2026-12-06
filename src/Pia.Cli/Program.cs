@@ -20,6 +20,7 @@ using Pia.Analysis.Graph;
 using Pia.Analysis.Knowledge;
 using Pia.Cli;
 using Pia.Core.Configuration;
+using Pia.Core.IO;
 using Pia.Core.Models;
 using Pia.Scanner;
 using SqlAnalyzer = Pia.Analyzers.Sql.SqlAnalyzer;
@@ -51,6 +52,19 @@ if (args.Length == 0)
 
 var command = args[0];
 
+// The analyzed project is untrusted input and the parsers (Roslyn, ScriptDom) and our own walkers are
+// recursive: a deeply left-nested expression (e.g. 20k chained `AND`/`+`) overflows the default 1 MB
+// stack, and a .NET stack overflow cannot be caught — it kills the process. Run the command on a
+// dedicated large-stack thread (virtual reservation only; pages are committed on demand).
+const int WorkerStackBytes = 512 * 1024 * 1024;
+var exitCode = 1;
+var worker = new Thread(() => exitCode = Dispatch(), WorkerStackBytes);
+worker.Start();
+worker.Join();
+return exitCode;
+
+int Dispatch()
+{
 try
 {
     return command switch
@@ -86,6 +100,7 @@ catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or A
     // drive/UNC path, etc.) is a user-actionable error, never a raw stack trace — Phase 7-6 §10.
     Console.Error.WriteLine(Localization.Error(ex.Message));
     return 1;
+}
 }
 
 int Unknown(string cmd)
@@ -1495,7 +1510,7 @@ int RunPackage(string[] packageArgs)
     Console.WriteLine();
     Console.WriteLine("Discovering project/solution structure...");
 
-    var solution = SolutionDiscovery.Discover(overview.Files, relativePath => File.ReadAllText(Path.Combine(fullProjectRoot, relativePath)));
+    var solution = SolutionDiscovery.Discover(overview.Files, relativePath => SafeSourceReader.ReadOrEmpty(Path.Combine(fullProjectRoot, relativePath), relativePath));
 
     if (solution.Projects.Count > 0)
     {

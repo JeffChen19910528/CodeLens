@@ -2,6 +2,7 @@ using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.SqlServer.TransactSql.ScriptDom;
+using Pia.Core.IO;
 using Pia.Core.Models;
 
 namespace Pia.Analyzers.Sql;
@@ -43,8 +44,9 @@ internal static class EmbeddedSqlScanner
         string projectRoot, IReadOnlyList<string> relativeCSharpFilePaths)
     {
         var trees = relativeCSharpFilePaths
+            .AsParallel().AsOrdered()
             .Select(relativePath => CSharpSyntaxTree.ParseText(
-                File.ReadAllText(Path.Combine(projectRoot, relativePath)), path: relativePath))
+                SafeSourceReader.ReadOrEmpty(Path.Combine(projectRoot, relativePath), relativePath), path: relativePath))
             .ToList();
 
         var dbSetPropertyNames = CollectDbSetPropertyNames(trees);

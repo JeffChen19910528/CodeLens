@@ -14,7 +14,8 @@ public static class SecretRedactor
 {
     private static readonly Regex SecretLikeAssignment = new(
         @"(?i)(password|pwd|api[_-]?key|secret|token|connectionstring|access[_-]?key|private[_-]?key)\s*[:=]\s*\S+",
-        RegexOptions.Compiled);
+        RegexOptions.Compiled,
+        TimeSpan.FromSeconds(2));
 
     public static string Redact(string text) =>
         SecretLikeAssignment.Replace(text, match => match.Value[..match.Value.IndexOfAny([':', '='])] + "=[REDACTED]");

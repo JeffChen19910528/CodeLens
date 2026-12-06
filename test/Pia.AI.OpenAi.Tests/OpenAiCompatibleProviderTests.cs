@@ -520,4 +520,40 @@ public class OpenAiCompatibleProviderTests
         Assert.Contains(result.Confirmed, c => c.Statement.Contains("Web depends on Application"));
         Assert.Contains(result.Inferred, c => c.Statement.Contains("layered architecture"));
     }
+
+    [Theory]
+    [InlineData("http://api.example.com/v1/chat/completions")]
+    [InlineData("ftp://api.example.com/v1")]
+    [InlineData("file:///etc/passwd")]
+    [InlineData("not a url")]
+    public async Task CompleteAsync_RejectsUnsafeEndpoint_WithoutSendingAnything(string endpoint)
+    {
+        var handler = new FakeHandler(_ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)));
+        using var provider = new OpenAiCompatibleProvider(
+            new AIModelOptions("OpenAI", "m", endpoint, FakeApiKey), new HttpClient(handler));
+
+        await Assert.ThrowsAsync<AIProviderException>(() => provider.CompleteAsync(
+            new AIRequest([new AIMessage(AIMessageRole.User, "hi")])));
+
+        Assert.Equal(0, handler.CallCount);
+    }
+
+    [Fact]
+    public async Task CompleteAsync_RedirectResponse_IsNotFollowedAndNotRetried()
+    {
+        var handler = new FakeHandler(_ =>
+        {
+            var r = new HttpResponseMessage(HttpStatusCode.Redirect);
+            r.Headers.Location = new Uri("https://evil.example.com/");
+            return Task.FromResult(r);
+        });
+        using var provider = new OpenAiCompatibleProvider(
+            new AIModelOptions("OpenAI", "m", "https://api.example.com/v1", FakeApiKey), new HttpClient(handler));
+
+        var ex = await Assert.ThrowsAsync<AIProviderException>(() => provider.CompleteAsync(
+            new AIRequest([new AIMessage(AIMessageRole.User, "hi")])));
+
+        Assert.Contains("redirect", ex.Message);
+        Assert.Equal(1, handler.CallCount);
+    }
 }

@@ -1,4 +1,5 @@
 using Pia.Core.Interfaces;
+using Pia.Core.IO;
 using Pia.Core.Models;
 
 namespace Pia.Analyzers.Sql;
@@ -23,7 +24,7 @@ public sealed class SqlAnalyzer : ISqlAnalyzer
 
         foreach (var relativePath in sqlFilePaths)
         {
-            var text = File.ReadAllText(Path.Combine(projectRoot, relativePath));
+            var text = SafeSourceReader.ReadOrEmpty(Path.Combine(projectRoot, relativePath), relativePath);
             var (fileObjects, fileStatements, fileRelationships) = SqlFileAnalyzer.Analyze(relativePath, text);
             objects.AddRange(fileObjects);
             statements.AddRange(fileStatements);

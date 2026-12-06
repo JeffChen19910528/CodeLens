@@ -1,6 +1,7 @@
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Pia.Core.Interfaces;
+using Pia.Core.IO;
 using Pia.Core.Models;
 
 namespace Pia.Analyzers.CSharp;
@@ -37,9 +38,16 @@ public sealed class CSharpAnalyzer : ICodeAnalyzer
 
     public CodeAnalysisResult Analyze(string projectRoot, IReadOnlyList<string> relativeFilePaths)
     {
-        var sources = relativeFilePaths.ToDictionary(
-            relativePath => relativePath,
-            relativePath => File.ReadAllText(Path.Combine(projectRoot, relativePath)));
+        // Reads are independent I/O: do them in parallel, keep input order for deterministic output.
+        var texts = relativeFilePaths
+            .AsParallel().AsOrdered()
+            .Select(relativePath => SafeSourceReader.ReadOrEmpty(Path.Combine(projectRoot, relativePath), relativePath))
+            .ToList();
+        var sources = new Dictionary<string, string>(relativeFilePaths.Count);
+        for (var i = 0; i < relativeFilePaths.Count; i++)
+        {
+            sources[relativeFilePaths[i]] = texts[i];
+        }
 
         return AnalyzeSources(sources);
     }
@@ -51,7 +59,9 @@ public sealed class CSharpAnalyzer : ICodeAnalyzer
     /// </summary>
     public static CodeAnalysisResult AnalyzeSources(IReadOnlyDictionary<string, string> sourcesByRelativePath)
     {
+        // Parsing is CPU-bound and per-file independent; AsOrdered keeps tree order (and so all output) deterministic.
         var sourceTrees = sourcesByRelativePath
+            .AsParallel().AsOrdered()
             .Select(kvp => CSharpSyntaxTree.ParseText(kvp.Value, path: kvp.Key))
             .ToList();
 

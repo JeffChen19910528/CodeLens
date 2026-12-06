@@ -20,7 +20,8 @@ public static class SolutionDiscovery
 {
     private static readonly Regex ClassicSolutionProjectLine = new(
         """Project\("\{[0-9A-Fa-f-]+\}"\)\s*=\s*"[^"]*"\s*,\s*"([^"]+\.csproj)""",
-        RegexOptions.Compiled);
+        RegexOptions.Compiled,
+        TimeSpan.FromSeconds(2));
 
     /// <param name="files">Every file the scanner already found (its own classification/language is irrelevant here — only the extension matters).</param>
     /// <param name="readContent">Reads one file's content by its scan-root-relative path. Production code passes <c>File.ReadAllText</c>; tests pass a dictionary lookup — no disk I/O required to test this class.</param>
@@ -108,7 +109,7 @@ public static class SolutionDiscovery
         XDocument document;
         try
         {
-            document = XDocument.Parse(content);
+            document = ParseXmlSafely(content);
         }
         catch (XmlException ex)
         {
@@ -134,12 +135,20 @@ public static class SolutionDiscovery
         return referenceIds;
     }
 
+    /// <summary>DTDs are prohibited outright: project/solution files never need them, and they are the vector for entity-expansion attacks.</summary>
+    private static XDocument ParseXmlSafely(string content)
+    {
+        var settings = new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null };
+        using var reader = XmlReader.Create(new StringReader(content), settings);
+        return XDocument.Load(reader);
+    }
+
     private static List<string> ParseSlnxProjectPaths(string slnxRelativePath, string content, List<string> warnings)
     {
         XDocument document;
         try
         {
-            document = XDocument.Parse(content);
+            document = ParseXmlSafely(content);
         }
         catch (XmlException ex)
         {

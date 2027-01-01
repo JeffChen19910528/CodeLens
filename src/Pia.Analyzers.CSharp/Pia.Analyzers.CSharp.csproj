@@ -2,6 +2,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Pia.Core\Pia.Core.csproj" />
+    <ProjectReference Include="..\Pia.Analyzers.Roslyn\Pia.Analyzers.Roslyn.csproj" />
   </ItemGroup>
 
   <ItemGroup>

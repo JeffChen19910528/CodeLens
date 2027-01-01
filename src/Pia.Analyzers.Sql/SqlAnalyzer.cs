@@ -1,3 +1,4 @@
+using Pia.Analyzers.Roslyn;
 using Pia.Core.Interfaces;
 using Pia.Core.IO;
 using Pia.Core.Models;
@@ -16,7 +17,11 @@ public sealed class SqlAnalyzer : ISqlAnalyzer
     public string Dialect => "T-SQL";
 
     public SqlAnalysisResult Analyze(
-        string projectRoot, IReadOnlyList<string> sqlFilePaths, IReadOnlyList<string> hostLanguageFilePaths)
+        string projectRoot, IReadOnlyList<string> sqlFilePaths, IReadOnlyList<string> hostLanguageFilePaths) =>
+        Analyze(projectRoot, sqlFilePaths, CSharpSourceSet.Load(projectRoot, hostLanguageFilePaths));
+
+    /// <summary>Same analysis over C# sources that are already parsed, so they are not read and compiled twice.</summary>
+    public SqlAnalysisResult Analyze(string projectRoot, IReadOnlyList<string> sqlFilePaths, CSharpSourceSet hostSources)
     {
         var objects = new List<DatabaseObject>();
         var statements = new List<SqlStatement>();
@@ -31,7 +36,7 @@ public sealed class SqlAnalyzer : ISqlAnalyzer
             relationships.AddRange(fileRelationships);
         }
 
-        var (embeddedStatements, ormAccesses) = EmbeddedSqlScanner.Analyze(projectRoot, hostLanguageFilePaths);
+        var (embeddedStatements, ormAccesses) = EmbeddedSqlScanner.Analyze(hostSources);
         statements.AddRange(embeddedStatements);
 
         return new SqlAnalysisResult(

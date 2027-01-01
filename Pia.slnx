@@ -5,6 +5,7 @@
     <Project Path="src/Pia.Analysis.Graph/Pia.Analysis.Graph.csproj" />
     <Project Path="src/Pia.Analysis.Knowledge/Pia.Analysis.Knowledge.csproj" />
     <Project Path="src/Pia.Analyzers.CSharp/Pia.Analyzers.CSharp.csproj" />
+    <Project Path="src/Pia.Analyzers.Roslyn/Pia.Analyzers.Roslyn.csproj" />
     <Project Path="src/Pia.Analyzers.Sql/Pia.Analyzers.Sql.csproj" />
     <Project Path="src/Pia.Cli/Pia.Cli.csproj" />
     <Project Path="src/Pia.Core/Pia.Core.csproj" />

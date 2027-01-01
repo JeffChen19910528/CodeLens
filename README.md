@@ -625,6 +625,7 @@ rules each layer must never violate, and `Skill.md` for the original product spe
 src/
   Pia.Core/               # Models, Interfaces, Configuration
   Pia.Scanner/            # File scanning, language/file-kind detection
+  Pia.Analyzers.Roslyn/   # Shared C# parsing/compilation for the analyzers
   Pia.Analyzers.CSharp/   # C# analysis via Roslyn
   Pia.Analyzers.Sql/      # T-SQL analysis via ScriptDom
   Pia.Analysis.Graph/     # Dependency & call graph

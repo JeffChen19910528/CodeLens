@@ -633,6 +633,7 @@ StructuralSystemModel（Pia.AI.SystemUnderstanding）
 src/
   Pia.Core/               # 模型、介面、設定
   Pia.Scanner/            # 檔案掃描、語言/檔案類型偵測
+  Pia.Analyzers.Roslyn/   # 分析器共用的 C# 解析與編譯
   Pia.Analyzers.CSharp/   # 透過 Roslyn 進行的 C# 分析
   Pia.Analyzers.Sql/      # 透過 ScriptDom 進行的 T-SQL 分析
   Pia.Analysis.Graph/     # 依賴關係與呼叫圖

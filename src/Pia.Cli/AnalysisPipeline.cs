@@ -1,6 +1,7 @@
 using Pia.Analysis.Graph;
 using Pia.Analysis.Knowledge;
 using Pia.Analyzers.CSharp;
+using Pia.Analyzers.Roslyn;
 using Pia.Core.Configuration;
 using Pia.Core.IO;
 using Pia.Core.Models;
@@ -28,12 +29,13 @@ internal static class AnalysisPipeline
 
         var csharpFiles = FilesOf(overview, FileCategory.SourceCode, "C#");
         Step("Analyzing C#...");
-        var csharp = new CSharpAnalyzer().Analyze(root, csharpFiles);
+        var csharpSources = CSharpSourceSet.Load(root, csharpFiles);
+        var csharp = CSharpAnalyzer.Analyze(csharpSources);
         PipelineReporter.CSharp(csharp, csharpFiles.Count);
 
         var sqlFiles = FilesOf(overview, FileCategory.DatabaseScript, "SQL");
         Step("Analyzing SQL...");
-        var sql = new SqlAnalyzer().Analyze(root, sqlFiles, csharpFiles);
+        var sql = new SqlAnalyzer().Analyze(root, sqlFiles, csharpSources);
         PipelineReporter.Sql(sql, sqlFiles.Count);
 
         Step("Building dependency & call graph...");

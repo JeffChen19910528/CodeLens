@@ -2,7 +2,7 @@ using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.SqlServer.TransactSql.ScriptDom;
-using Pia.Core.IO;
+using Pia.Analyzers.Roslyn;
 using Pia.Core.Models;
 
 namespace Pia.Analyzers.Sql;
@@ -40,29 +40,16 @@ internal static class EmbeddedSqlScanner
         "GroupBy", "Find", "FindAsync",
     };
 
-    public static (List<SqlStatement> Statements, List<DatabaseAccess> OrmAccesses) Analyze(
-        string projectRoot, IReadOnlyList<string> relativeCSharpFilePaths)
+    public static (List<SqlStatement> Statements, List<DatabaseAccess> OrmAccesses) Analyze(CSharpSourceSet sources)
     {
-        var trees = relativeCSharpFilePaths
-            .AsParallel().AsOrdered()
-            .Select(relativePath => CSharpSyntaxTree.ParseText(
-                SafeSourceReader.ReadOrEmpty(Path.Combine(projectRoot, relativePath), relativePath), path: relativePath))
-            .ToList();
-
-        var dbSetPropertyNames = CollectDbSetPropertyNames(trees);
-
-        var compilation = CSharpCompilation.Create(
-            assemblyName: "PiaSqlAnalysis",
-            syntaxTrees: [ImplicitUsingsTree, .. trees],
-            references: TrustedPlatformReferences.Value,
-            options: new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        var dbSetPropertyNames = CollectDbSetPropertyNames(sources.Trees);
 
         var statements = new List<SqlStatement>();
         var ormAccesses = new List<DatabaseAccess>();
 
-        foreach (var tree in trees)
+        foreach (var tree in sources.Trees)
         {
-            var model = compilation.GetSemanticModel(tree);
+            var model = sources.Compilation.GetSemanticModel(tree);
             var walker = new Walker(model, dbSetPropertyNames, statements, ormAccesses);
             walker.Visit(tree.GetRoot());
         }
@@ -493,29 +480,4 @@ internal static class EmbeddedSqlScanner
             _ => SqlOperationKind.Unknown,
         };
     }
-
-    /// <summary>Same technique as Pia.Analyzers.CSharp.CSharpAnalyzer: restores the SDK's implicit global usings, which our standalone compilation otherwise lacks (see that project's comment for why).</summary>
-    private static readonly SyntaxTree ImplicitUsingsTree = CSharpSyntaxTree.ParseText(
-        """
-        global using System;
-        global using System.Collections.Generic;
-        global using System.IO;
-        global using System.Linq;
-        global using System.Threading.Tasks;
-        """,
-        path: "<pia-implicit-usings>");
-
-    private static readonly Lazy<List<MetadataReference>> TrustedPlatformReferences = new(() =>
-    {
-        if (AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES") is not string trustedAssemblies || string.IsNullOrEmpty(trustedAssemblies))
-        {
-            return [MetadataReference.CreateFromFile(typeof(object).Assembly.Location)];
-        }
-
-        return trustedAssemblies
-            .Split(Path.PathSeparator)
-            .Where(File.Exists)
-            .Select(path => (MetadataReference)MetadataReference.CreateFromFile(path))
-            .ToList();
-    });
 }

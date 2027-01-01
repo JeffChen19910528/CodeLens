@@ -51,30 +51,9 @@ public sealed class GenericDocumentGenerator : IDocumentGenerator
             (BuildPlaceholderSection("warnings", "Warnings", 12), false),
         };
 
-        var sectionsTruncated = built.Count > maxSections;
-        var kept = built.Take(maxSections).ToList();
-        var sections = kept.Select(k => k.Section).ToList();
-        var claimsTruncated = kept.Any(k => k.Truncated);
-        var isTruncated = sectionsTruncated || claimsTruncated;
-
-        var reasons = new List<string>();
-        if (sectionsTruncated)
-        {
-            reasons.Add($"sections truncated to {sections.Count} of {built.Count}");
-        }
-
-        if (claimsTruncated)
-        {
-            var truncatedTitles = string.Join(", ", kept.Where(k => k.Truncated).Select(k => k.Section.Title));
-            reasons.Add($"claims capped at {maxClaims} in: {truncatedTitles}");
-        }
-
-        var evidence = sections.SelectMany(s => s.Claims.SelectMany(c => c.Conclusion.Evidence)).Distinct().ToList();
-
-        return new Document(
-            "document:" + request.Type.ToString().ToLowerInvariant(),
-            "System Documentation", request.Type, sections, evidence, [],
-            ValidationStatus.Validated, isTruncated, reasons.Count > 0 ? string.Join("; ", reasons) : null);
+        return DocumentAssembler.Assemble(
+            "document:" + request.Type.ToString().ToLowerInvariant(), "System Documentation", request.Type,
+            built, maxSections, maxClaims);
     }
 
     private static DocumentSection BuildSystemStructureSection(StructuralSystemModel structure)

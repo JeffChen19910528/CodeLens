@@ -66,62 +66,46 @@ public sealed class ActivityDiagramDocumentGenerator : IDocumentGenerator
 
         var diagrams = ProjectActivityDiagrams(structure);
 
+        var indexes = diagrams.ToDictionary(d => d.MethodId, d => new DiagramIndex(d), StringComparer.Ordinal);
+
         var built = new List<(DocumentSection Section, bool Truncated)>
         {
             (BuildOverviewSection(diagrams, understanding), false),
             BuildMethodsAnalyzedSection(diagrams, maxClaims, maxArtifacts),
             BuildDecisionsSection(diagrams, maxClaims),
-            BuildBranchesSection(diagrams, maxClaims),
-            BuildMergesSection(diagrams, maxClaims),
-            BuildLoopsSection(diagrams, maxClaims),
+            BuildBranchesSection(diagrams, indexes, maxClaims),
+            BuildMergesSection(diagrams, indexes, maxClaims),
+            BuildLoopsSection(diagrams, indexes, maxClaims),
             BuildReturnsSection(diagrams, maxClaims),
             BuildThrowsSection(diagrams, maxClaims),
-            BuildExceptionHandlingSection(diagrams, maxClaims),
-            BuildSwitchSection(diagrams, maxClaims),
+            BuildExceptionHandlingSection(diagrams, indexes, maxClaims),
+            BuildSwitchSection(diagrams, indexes, maxClaims),
             (BuildUnknownsLimitationsSection(diagrams, understanding), false),
             (BuildEvidenceTraceabilitySection(), false),
         };
 
-        var sectionsTruncated = built.Count > maxSections;
-        var kept = built.Take(maxSections).ToList();
-        var sections = kept.Select(k => k.Section).ToList();
-        var claimsTruncated = kept.Any(k => k.Truncated);
-        var isTruncated = sectionsTruncated || claimsTruncated;
-
-        var reasons = new List<string>();
-        if (sectionsTruncated)
-        {
-            reasons.Add($"sections truncated to {sections.Count} of {built.Count}");
-        }
-
-        if (claimsTruncated)
-        {
-            var truncatedTitles = string.Join(", ", kept.Where(k => k.Truncated).Select(k => k.Section.Title));
-            reasons.Add($"claims/artifacts capped at {maxClaims}/{maxArtifacts} in: {truncatedTitles}");
-        }
-
-        var evidence = sections
-            .SelectMany(s => s.Claims.SelectMany(c => c.Conclusion.Evidence)
-                .Concat(s.Artifacts.SelectMany(a => a.Evidence.Select(e => e.Reference))))
-            .Distinct()
-            .ToList();
-
-        return new Document(
+        return DocumentAssembler.Assemble(
             "document:activity-diagrams", "Activity Diagram Document", DocumentType.ActivityDiagram,
-            sections, evidence, [], ValidationStatus.Validated, isTruncated, reasons.Count > 0 ? string.Join("; ", reasons) : null);
+            built, maxSections, maxClaims, maxArtifacts);
     }
 
     /// <summary>The only grouping logic in this class. See the class doc comment for why one diagram per method, recovered by string convention, is safe and sufficient.</summary>
     public static List<ActivityDiagram> ProjectActivityDiagrams(StructuralSystemModel structure)
     {
-        var diagrams = new List<ActivityDiagram>();
+        // One pass over all edges: an edge belongs to a diagram only when both ends are in it.
+        var methodIdByNodeId = structure.ControlFlowNodes
+            .DistinctBy(n => n.Id, StringComparer.Ordinal)
+            .ToDictionary(n => n.Id, OwningMethodId, StringComparer.Ordinal);
+        var edgesByMethodId = structure.ControlFlowEdges
+            .Select(e => (Edge: e, Source: methodIdByNodeId.GetValueOrDefault(e.SourceNodeId), Target: methodIdByNodeId.GetValueOrDefault(e.TargetNodeId)))
+            .Where(x => x.Source is not null && x.Source == x.Target)
+            .ToLookup(x => x.Source!, x => x.Edge, StringComparer.Ordinal);
 
+        var diagrams = new List<ActivityDiagram>();
         foreach (var group in structure.ControlFlowNodes.GroupBy(OwningMethodId).OrderBy(g => g.Key, StringComparer.Ordinal))
         {
             var nodes = group.OrderBy(n => n.Id, StringComparer.Ordinal).ToList();
-            var nodeIds = nodes.Select(n => n.Id).ToHashSet(StringComparer.Ordinal);
-            var edges = structure.ControlFlowEdges
-                .Where(e => nodeIds.Contains(e.SourceNodeId) && nodeIds.Contains(e.TargetNodeId))
+            var edges = edgesByMethodId[group.Key]
                 .OrderBy(e => e.SourceNodeId, StringComparer.Ordinal).ThenBy(e => e.TargetNodeId, StringComparer.Ordinal).ThenBy(e => e.Kind)
                 .ToList();
             var hasBranching = nodes.Any(n => n.Kind == ControlFlowNodeKind.Decision);
@@ -233,7 +217,8 @@ public sealed class ActivityDiagramDocumentGenerator : IDocumentGenerator
     }
 
     // 4. Branches
-    private static (DocumentSection, bool Truncated) BuildBranchesSection(IReadOnlyList<ActivityDiagram> diagrams, int maxClaims)
+    private static (DocumentSection, bool Truncated) BuildBranchesSection(
+        IReadOnlyList<ActivityDiagram> diagrams, IReadOnlyDictionary<string, DiagramIndex> indexes, int maxClaims)
     {
         var branches = diagrams.SelectMany(d => d.Edges.Where(e => e.Kind == ControlFlowEdgeKind.Branch).Select(e => (Diagram: d, Edge: e))).ToList();
 
@@ -241,7 +226,7 @@ public sealed class ActivityDiagramDocumentGenerator : IDocumentGenerator
             .Take(maxClaims)
             .Select((entry, index) =>
             {
-                var targetNode = entry.Diagram.Nodes.FirstOrDefault(n => n.Id == entry.Edge.TargetNodeId);
+                var targetNode = indexes[entry.Diagram.MethodId].Node(entry.Edge.TargetNodeId);
                 var branchLabel = targetNode?.Kind.ToString() ?? "Branch";
                 var statement = $"{entry.Diagram.MethodId}: {entry.Edge.SourceNodeId} branches to {entry.Edge.TargetNodeId} ({branchLabel}).";
                 return new DocumentClaim(
@@ -255,7 +240,8 @@ public sealed class ActivityDiagramDocumentGenerator : IDocumentGenerator
     }
 
     // 5. Merges
-    private static (DocumentSection, bool Truncated) BuildMergesSection(IReadOnlyList<ActivityDiagram> diagrams, int maxClaims)
+    private static (DocumentSection, bool Truncated) BuildMergesSection(
+        IReadOnlyList<ActivityDiagram> diagrams, IReadOnlyDictionary<string, DiagramIndex> indexes, int maxClaims)
     {
         var merges = diagrams.SelectMany(d => d.Nodes.Where(n => n.Kind == ControlFlowNodeKind.Merge).Select(n => (Diagram: d, Node: n))).ToList();
 
@@ -263,7 +249,7 @@ public sealed class ActivityDiagramDocumentGenerator : IDocumentGenerator
             .Take(maxClaims)
             .Select((entry, index) =>
             {
-                var convergingEdges = entry.Diagram.Edges.Where(e => e.Kind == ControlFlowEdgeKind.Merge && e.TargetNodeId == entry.Node.Id).ToList();
+                var convergingEdges = indexes[entry.Diagram.MethodId].Incoming[entry.Node.Id].Where(e => e.Kind == ControlFlowEdgeKind.Merge).ToList();
                 var sources = convergingEdges.Count > 0 ? string.Join(", ", convergingEdges.Select(e => e.SourceNodeId)) : "(none)";
                 var statement = $"{entry.Diagram.MethodId}: Merge '{entry.Node.Id}' converges from: {sources}.";
                 var evidence = new List<EvidenceReference> { EvidenceReference.ForNode(entry.Node.Id) }
@@ -278,7 +264,8 @@ public sealed class ActivityDiagramDocumentGenerator : IDocumentGenerator
     }
 
     // 6. Loops
-    private static (DocumentSection, bool Truncated) BuildLoopsSection(IReadOnlyList<ActivityDiagram> diagrams, int maxClaims)
+    private static (DocumentSection, bool Truncated) BuildLoopsSection(
+        IReadOnlyList<ActivityDiagram> diagrams, IReadOnlyDictionary<string, DiagramIndex> indexes, int maxClaims)
     {
         var loops = diagrams.SelectMany(d => d.Nodes.Where(n => n.Kind == ControlFlowNodeKind.LoopBody).Select(n => (Diagram: d, Node: n))).ToList();
 
@@ -286,16 +273,16 @@ public sealed class ActivityDiagramDocumentGenerator : IDocumentGenerator
             .Take(maxClaims)
             .Select((entry, index) =>
             {
-                var hasBackEdge = entry.Diagram.Edges.Any(e => e.Kind == ControlFlowEdgeKind.LoopBack &&
-                    (e.SourceNodeId == entry.Node.Id || e.TargetNodeId == entry.Node.Id));
-
-                // The LoopStart paired with this LoopBody is always the other endpoint of the
-                // Branch/LoopBack edge connecting the two — never a fabricated pairing.
-                var pairedNodeIds = entry.Diagram.Edges
+                var diagramIndex = indexes[entry.Diagram.MethodId];
+                var outgoing = diagramIndex.Outgoing[entry.Node.Id];
+                var incoming = diagramIndex.Incoming[entry.Node.Id];
+                var hasBackEdge = outgoing.Concat(incoming).Any(e => e.Kind == ControlFlowEdgeKind.LoopBack);
+                // Diagram nodes are ordered by id, so the smallest matching id is the first in diagram order.
+                var loopStart = outgoing.Concat(incoming)
                     .Where(e => e.Kind is ControlFlowEdgeKind.Branch or ControlFlowEdgeKind.LoopBack)
-                    .Where(e => e.SourceNodeId == entry.Node.Id || e.TargetNodeId == entry.Node.Id)
-                    .Select(e => e.SourceNodeId == entry.Node.Id ? e.TargetNodeId : e.SourceNodeId);
-                var loopStart = entry.Diagram.Nodes.FirstOrDefault(n => n.Kind == ControlFlowNodeKind.LoopStart && pairedNodeIds.Contains(n.Id));
+                    .Select(e => diagramIndex.Node(e.SourceNodeId == entry.Node.Id ? e.TargetNodeId : e.SourceNodeId))
+                    .Where(n => n?.Kind == ControlFlowNodeKind.LoopStart)
+                    .MinBy(n => n!.Id, StringComparer.Ordinal);
                 var conditionText = loopStart?.Condition?.Expression is { } expr ? $"condition: {expr}" : "no explicit source condition (e.g. foreach, or the body always terminates)";
                 var backEdgeText = hasBackEdge ? "has a back-edge (may repeat)" : "no back-edge (the body always returns/throws, or the loop never repeats)";
                 var statement = $"{entry.Diagram.MethodId}: Loop body '{entry.Node.Id}' — {conditionText}; {backEdgeText}.";
@@ -346,7 +333,8 @@ public sealed class ActivityDiagramDocumentGenerator : IDocumentGenerator
     }
 
     // 9. Exception Handling (Phase 8-7) — TryBlock/CatchBlock/Finally, one claim per try region.
-    private static (DocumentSection, bool Truncated) BuildExceptionHandlingSection(IReadOnlyList<ActivityDiagram> diagrams, int maxClaims)
+    private static (DocumentSection, bool Truncated) BuildExceptionHandlingSection(
+        IReadOnlyList<ActivityDiagram> diagrams, IReadOnlyDictionary<string, DiagramIndex> indexes, int maxClaims)
     {
         var tryBlocks = diagrams.SelectMany(d => d.Nodes.Where(n => n.Kind == ControlFlowNodeKind.TryBlock).Select(n => (Diagram: d, Node: n))).ToList();
 
@@ -354,9 +342,10 @@ public sealed class ActivityDiagramDocumentGenerator : IDocumentGenerator
             .Take(maxClaims)
             .Select((entry, index) =>
             {
-                var exceptionEdges = entry.Diagram.Edges.Where(e => e.Kind == ControlFlowEdgeKind.ExceptionPath && e.SourceNodeId == entry.Node.Id).ToList();
+                var diagramIndex = indexes[entry.Diagram.MethodId];
+                var exceptionEdges = diagramIndex.Outgoing[entry.Node.Id].Where(e => e.Kind == ControlFlowEdgeKind.ExceptionPath).ToList();
                 var catchNodes = exceptionEdges
-                    .Select(e => entry.Diagram.Nodes.FirstOrDefault(n => n.Id == e.TargetNodeId))
+                    .Select(e => diagramIndex.Node(e.TargetNodeId))
                     .Where(n => n is not null)
                     .Select(n => n!)
                     .ToList();
@@ -365,10 +354,10 @@ public sealed class ActivityDiagramDocumentGenerator : IDocumentGenerator
                     ? string.Join(", ", catchNodes.Select(c => c.Condition?.Expression ?? "(unspecified exception type)"))
                     : "(none)";
 
-                var finallyNode = entry.Diagram.Edges
-                    .Where(e => e.Kind == ControlFlowEdgeKind.Branch && e.SourceNodeId == entry.Node.Id)
-                    .Select(e => entry.Diagram.Nodes.FirstOrDefault(n => n.Id == e.TargetNodeId && n.Kind == ControlFlowNodeKind.Finally))
-                    .FirstOrDefault(n => n is not null);
+                var finallyNode = diagramIndex.Outgoing[entry.Node.Id]
+                    .Where(e => e.Kind == ControlFlowEdgeKind.Branch)
+                    .Select(e => diagramIndex.Node(e.TargetNodeId))
+                    .FirstOrDefault(n => n?.Kind == ControlFlowNodeKind.Finally);
 
                 var finallyText = finallyNode is not null ? $"finally: {finallyNode.Id}" : "no finally clause";
                 var statement = $"{entry.Diagram.MethodId}: Try '{entry.Node.Id}' — catch clause(s): {catchText}; {finallyText}.";
@@ -390,22 +379,24 @@ public sealed class ActivityDiagramDocumentGenerator : IDocumentGenerator
     // 10. Switch / Pattern Matching (Phase 8-9) — one claim per switch Decision (a Decision with at
     // least one outgoing Branch edge to a CaseBranch, distinguishing it from an if's Decision, which
     // never has one).
-    private static (DocumentSection, bool Truncated) BuildSwitchSection(IReadOnlyList<ActivityDiagram> diagrams, int maxClaims)
+    private static (DocumentSection, bool Truncated) BuildSwitchSection(
+        IReadOnlyList<ActivityDiagram> diagrams, IReadOnlyDictionary<string, DiagramIndex> indexes, int maxClaims)
     {
         var switchDecisions = diagrams
             .SelectMany(d => d.Nodes.Where(n => n.Kind == ControlFlowNodeKind.Decision).Select(n => (Diagram: d, Node: n)))
-            .Where(entry => entry.Diagram.Edges.Any(e => e.SourceNodeId == entry.Node.Id && e.Kind == ControlFlowEdgeKind.Branch
-                && entry.Diagram.Nodes.Any(n => n.Id == e.TargetNodeId && n.Kind == ControlFlowNodeKind.CaseBranch)))
+            .Where(entry => indexes[entry.Diagram.MethodId].Outgoing[entry.Node.Id].Any(e => e.Kind == ControlFlowEdgeKind.Branch
+                && indexes[entry.Diagram.MethodId].Node(e.TargetNodeId)?.Kind == ControlFlowNodeKind.CaseBranch))
             .ToList();
 
         var claims = switchDecisions
             .Take(maxClaims)
             .Select((entry, index) =>
             {
-                var caseBranches = entry.Diagram.Edges
-                    .Where(e => e.SourceNodeId == entry.Node.Id && e.Kind == ControlFlowEdgeKind.Branch)
-                    .Select(e => entry.Diagram.Nodes.FirstOrDefault(n => n.Id == e.TargetNodeId && n.Kind == ControlFlowNodeKind.CaseBranch))
-                    .Where(n => n is not null)
+                var diagramIndex = indexes[entry.Diagram.MethodId];
+                var caseBranches = diagramIndex.Outgoing[entry.Node.Id]
+                    .Where(e => e.Kind == ControlFlowEdgeKind.Branch)
+                    .Select(e => diagramIndex.Node(e.TargetNodeId))
+                    .Where(n => n?.Kind == ControlFlowNodeKind.CaseBranch)
                     .Select(n => n!)
                     .ToList();
 
@@ -474,6 +465,7 @@ public sealed class ActivityDiagramDocumentGenerator : IDocumentGenerator
             lines.Add($"    {shape}");
         }
 
+        var index = new DiagramIndex(diagram);
         foreach (var edge in diagram.Edges)
         {
             if (!aliasByNodeId.TryGetValue(edge.SourceNodeId, out var sourceAlias) || !aliasByNodeId.TryGetValue(edge.TargetNodeId, out var targetAlias))
@@ -481,7 +473,7 @@ public sealed class ActivityDiagramDocumentGenerator : IDocumentGenerator
                 continue;
             }
 
-            var label = EdgeLabel(diagram, edge);
+            var label = EdgeLabel(index, edge);
             lines.Add(label is not null ? $"    {sourceAlias} -->|{label}| {targetAlias}" : $"    {sourceAlias} --> {targetAlias}");
         }
 
@@ -503,7 +495,7 @@ public sealed class ActivityDiagramDocumentGenerator : IDocumentGenerator
     /// proves, never a claim that the exception will actually occur; no label for an ordinary,
     /// unambiguous entry (e.g. a Branch into LoopBody, LoopStart, or Finally).
     /// </summary>
-    private static string? EdgeLabel(ActivityDiagram diagram, ControlFlowEdge edge)
+    private static string? EdgeLabel(DiagramIndex index, ControlFlowEdge edge)
     {
         if (edge.Kind == ControlFlowEdgeKind.LoopBack)
         {
@@ -525,13 +517,26 @@ public sealed class ActivityDiagramDocumentGenerator : IDocumentGenerator
             return null;
         }
 
-        var targetKind = diagram.Nodes.FirstOrDefault(n => n.Id == edge.TargetNodeId)?.Kind;
+        var targetKind = index.Node(edge.TargetNodeId)?.Kind;
         return targetKind switch
         {
             ControlFlowNodeKind.TrueBranch => "Yes",
             ControlFlowNodeKind.FalseBranch => "No",
             _ => null,
         };
+    }
+
+    /// <summary>Constant-time node and adjacency lookups for one diagram; edge order within each bucket matches the diagram's.</summary>
+    private sealed class DiagramIndex(ActivityDiagram diagram)
+    {
+        private readonly Dictionary<string, ControlFlowNode> _nodesById =
+            diagram.Nodes.DistinctBy(n => n.Id, StringComparer.Ordinal).ToDictionary(n => n.Id, StringComparer.Ordinal);
+
+        public ILookup<string, ControlFlowEdge> Outgoing { get; } = diagram.Edges.ToLookup(e => e.SourceNodeId, StringComparer.Ordinal);
+
+        public ILookup<string, ControlFlowEdge> Incoming { get; } = diagram.Edges.ToLookup(e => e.TargetNodeId, StringComparer.Ordinal);
+
+        public ControlFlowNode? Node(string id) => _nodesById.GetValueOrDefault(id);
     }
 
     private static string Sanitize(string label) => label.Replace('"', '\'').Replace('\n', ' ');

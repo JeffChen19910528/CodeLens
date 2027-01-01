@@ -68,7 +68,7 @@ public static class StructuralDiscovery
         var candidateEntryPoints = DiscoverCandidateEntryPoints(query, methods, options.MaxEntryPoints);
         var (entryPoints, entryPointsTruncated) = Cap(candidateEntryPoints, options.MaxEntryPoints);
 
-        var executionPaths = SelectExecutionPaths(graph, entryPoints, options.MaxExecutionPaths);
+        var executionPaths = SelectExecutionPaths(query, entryPoints, options.MaxExecutionPaths);
         var pathsTruncated = executionPaths.Count >= options.MaxExecutionPaths;
 
         var unresolvedCount = graph.Edges.Count(e => e.ResolutionStatus == ResolutionStatus.Unresolved);
@@ -170,12 +170,12 @@ public static class StructuralDiscovery
     {
         var memberKindSet = memberKinds.ToHashSet();
         var groups = new List<ComponentGroup>();
-
+        var containedByContainerId = graph.Edges
+            .Where(e => e.Kind == KnowledgeEdgeKind.Contains && e.TargetId is not null)
+            .ToLookup(e => e.SourceId, e => e.TargetId!);
         foreach (var container in containerNodes)
         {
-            var memberIds = graph.Edges
-                .Where(e => e.SourceId == container.Id && e.Kind == KnowledgeEdgeKind.Contains && e.TargetId is not null)
-                .Select(e => e.TargetId!)
+            var memberIds = containedByContainerId[container.Id]
                 .Where(id => nodesById.TryGetValue(id, out var member) && memberKindSet.Contains(member.Kind))
                 .OrderBy(id => id, StringComparer.Ordinal)
                 .ToList();
@@ -224,7 +224,7 @@ public static class StructuralDiscovery
     /// 6-6-2 §12/§49.
     /// </summary>
     private static List<EvidenceContextPath> SelectExecutionPaths(
-        KnowledgeGraph graph, IReadOnlyList<CandidateEntryPoint> entryPoints, int maxExecutionPaths)
+        KnowledgeGraphQuery query, IReadOnlyList<CandidateEntryPoint> entryPoints, int maxExecutionPaths)
     {
         var paths = new List<EvidenceContextPath>();
         var seen = new HashSet<string>();
@@ -236,11 +236,11 @@ public static class StructuralDiscovery
                 break;
             }
 
-            var context = KnowledgeGraphContextBuilder.Build(
-                graph,
+            var entryPaths = KnowledgeGraphContextBuilder.FindExecutionPaths(
+                query,
                 ContextRequest.ForNode(entryPoint.NodeId) with { IncludeIncoming = false, MaxPaths = maxExecutionPaths });
 
-            foreach (var path in context.Paths)
+            foreach (var path in entryPaths)
             {
                 if (paths.Count >= maxExecutionPaths)
                 {

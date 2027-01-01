@@ -77,33 +77,9 @@ public sealed class SequenceDiagramDocumentGenerator : IDocumentGenerator
             (BuildEvidenceTraceabilitySection(), false),
         };
 
-        var sectionsTruncated = built.Count > maxSections;
-        var kept = built.Take(maxSections).ToList();
-        var sections = kept.Select(k => k.Section).ToList();
-        var claimsTruncated = kept.Any(k => k.Truncated);
-        var isTruncated = sectionsTruncated || claimsTruncated;
-
-        var reasons = new List<string>();
-        if (sectionsTruncated)
-        {
-            reasons.Add($"sections truncated to {sections.Count} of {built.Count}");
-        }
-
-        if (claimsTruncated)
-        {
-            var truncatedTitles = string.Join(", ", kept.Where(k => k.Truncated).Select(k => k.Section.Title));
-            reasons.Add($"claims/artifacts capped at {maxClaims}/{maxArtifacts} in: {truncatedTitles}");
-        }
-
-        var evidence = sections
-            .SelectMany(s => s.Claims.SelectMany(c => c.Conclusion.Evidence)
-                .Concat(s.Artifacts.SelectMany(a => a.Evidence.Select(e => e.Reference))))
-            .Distinct()
-            .ToList();
-
-        return new Document(
+        return DocumentAssembler.Assemble(
             "document:sequence-diagrams", "Sequence Diagram Document", DocumentType.SequenceDiagram,
-            sections, evidence, [], ValidationStatus.Validated, isTruncated, reasons.Count > 0 ? string.Join("; ", reasons) : null);
+            built, maxSections, maxClaims, maxArtifacts);
     }
 
     /// <summary>

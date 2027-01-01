@@ -54,7 +54,7 @@ internal static class ExecutionPathBuilder
                 break;
             }
 
-            Walk(root, ExecutionNodeKind.Method, null, [], new HashSet<string>(), outgoingCalls, executesSql, tableAccess, results);
+            Walk(root, ExecutionNodeKind.Method, null, [], [], outgoingCalls, executesSql, tableAccess, results);
         }
 
         return results;
@@ -64,8 +64,8 @@ internal static class ExecutionPathBuilder
         string nodeId,
         ExecutionNodeKind kind,
         string? relationshipFromPrevious,
-        IReadOnlyList<ExecutionPathStep> pathSoFar,
-        IReadOnlySet<string> visitedSoFar,
+        List<ExecutionPathStep> path,
+        HashSet<string> visited,
         IReadOnlyDictionary<string, List<string>> outgoingCalls,
         IReadOnlyDictionary<string, List<string>> executesSql,
         IReadOnlyDictionary<string, List<(string ToId, AnalysisRelationshipKind Kind)>> tableAccess,
@@ -76,19 +76,19 @@ internal static class ExecutionPathBuilder
             return;
         }
 
-        if (visitedSoFar.Contains(nodeId) || pathSoFar.Count >= MaxDepth)
+        if (visited.Contains(nodeId) || path.Count >= MaxDepth)
         {
-            if (pathSoFar.Count > 0)
+            if (path.Count > 0)
             {
-                results.Add(new ExecutionPath(pathSoFar));
+                results.Add(new ExecutionPath([.. path]));
             }
 
             return;
         }
 
-        var newPath = new List<ExecutionPathStep>(pathSoFar) { new(nodeId, kind, relationshipFromPrevious) };
-        var newVisited = new HashSet<string>(visitedSoFar) { nodeId };
-
+        // path/visited are shared with the caller: pushed here, popped before returning.
+        path.Add(new(nodeId, kind, relationshipFromPrevious));
+        visited.Add(nodeId);
         var branches = new List<(string NextId, ExecutionNodeKind NextKind, string Relationship)>();
 
         if (kind == ExecutionNodeKind.Method)
@@ -110,18 +110,19 @@ internal static class ExecutionPathBuilder
 
         if (branches.Count == 0)
         {
-            results.Add(new ExecutionPath(newPath));
-            return;
+            results.Add(new ExecutionPath([.. path]));
         }
-
         foreach (var (nextId, nextKind, relationship) in branches)
         {
             if (results.Count >= MaxPaths)
             {
-                return;
+                break;
             }
 
-            Walk(nextId, nextKind, relationship, newPath, newVisited, outgoingCalls, executesSql, tableAccess, results);
+            Walk(nextId, nextKind, relationship, path, visited, outgoingCalls, executesSql, tableAccess, results);
         }
+
+        path.RemoveAt(path.Count - 1);
+        visited.Remove(nodeId);
     }
 }

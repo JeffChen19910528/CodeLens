@@ -63,29 +63,9 @@ public sealed class SoftwareArchitectureDocumentGenerator : IDocumentGenerator
             (BuildEvidenceTraceabilitySection(), false),
         };
 
-        var sectionsTruncated = built.Count > maxSections;
-        var kept = built.Take(maxSections).ToList();
-        var sections = kept.Select(k => k.Section).ToList();
-        var claimsTruncated = kept.Any(k => k.Truncated);
-        var isTruncated = sectionsTruncated || claimsTruncated;
-
-        var reasons = new List<string>();
-        if (sectionsTruncated)
-        {
-            reasons.Add($"sections truncated to {sections.Count} of {built.Count}");
-        }
-
-        if (claimsTruncated)
-        {
-            var truncatedTitles = string.Join(", ", kept.Where(k => k.Truncated).Select(k => k.Section.Title));
-            reasons.Add($"claims capped at {maxClaims} in: {truncatedTitles}");
-        }
-
-        var evidence = sections.SelectMany(s => s.Claims.SelectMany(c => c.Conclusion.Evidence)).Distinct().ToList();
-
-        return new Document(
+        return DocumentAssembler.Assemble(
             "document:software-architecture", "Software Architecture Document", DocumentType.SoftwareArchitecture,
-            sections, evidence, [], ValidationStatus.Validated, isTruncated, reasons.Count > 0 ? string.Join("; ", reasons) : null);
+            built, maxSections, maxClaims);
     }
 
     // 1. System Overview — SystemPurpose only; never derived from project/namespace/class names.

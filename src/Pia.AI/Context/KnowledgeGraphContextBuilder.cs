@@ -18,34 +18,7 @@ public static class KnowledgeGraphContextBuilder
         var query = new KnowledgeGraphQuery(graph);
         var target = query.GetNode(request.TargetNodeId);
 
-        var includedIds = new List<string>();
-        var seen = new HashSet<string>();
-
-        void Include(string id)
-        {
-            if (seen.Add(id))
-            {
-                includedIds.Add(id);
-            }
-        }
-
-        Include(request.TargetNodeId);
-
-        if (request.IncludeOutgoing)
-        {
-            foreach (var id in BreadthFirst(request.TargetNodeId, request.RelatedNodeDepth, forward: true, query))
-            {
-                Include(id);
-            }
-        }
-
-        if (request.IncludeIncoming)
-        {
-            foreach (var id in BreadthFirst(request.TargetNodeId, request.RelatedNodeDepth, forward: false, query))
-            {
-                Include(id);
-            }
-        }
+        var includedIds = CollectIncludedIds(query, request);
 
         var nodesTruncated = includedIds.Count > request.MaxNodes;
         var keptIds = includedIds.Take(request.MaxNodes).ToList();
@@ -70,28 +43,7 @@ public static class KnowledgeGraphContextBuilder
             .Select(e => new EvidenceContextEdge(e.SourceId, e.TargetId, e.Kind, e.Confidence, e.ResolutionStatus, e.Evidence))
             .ToList();
 
-        var paths = new List<EvidenceContextPath>();
-        if (request.IncludePaths)
-        {
-            // A node with no further outgoing *execution* edge (Calls/ExecutesSql/Reads/Writes)
-            // is where an execution chain naturally ends — e.g. a database table, which still has
-            // outgoing HasColumn edges (structural, not execution flow) but nothing an execution
-            // path should continue through.
-            var terminalIds = keptIds.Where(id => id != request.TargetNodeId && !query.GetOutgoing(id).Any(e => e.Kind is
-                KnowledgeEdgeKind.Calls or KnowledgeEdgeKind.ExecutesSql or KnowledgeEdgeKind.Reads or KnowledgeEdgeKind.Writes));
-            foreach (var terminalId in terminalIds)
-            {
-                if (paths.Count >= request.MaxPaths)
-                {
-                    break;
-                }
-
-                if (query.FindPath(request.TargetNodeId, terminalId) is { Count: > 1 } path)
-                {
-                    paths.Add(new EvidenceContextPath(path));
-                }
-            }
-        }
+        var paths = request.IncludePaths ? FindPaths(query, request, keptIds) : [];
 
         var evidenceItems = new List<EvidenceItem>();
         foreach (var node in nodes)
@@ -136,6 +88,71 @@ public static class KnowledgeGraphContextBuilder
     }
 
     /// <summary>Iterative, cycle-safe BFS up to <paramref name="maxDepth"/> hops, following outgoing edges (forward) or incoming edges (backward). Never includes <paramref name="startId"/> itself.</summary>
+    /// <summary>The same paths <see cref="Build"/> would report, without materializing nodes, edges or evidence. Lets a caller probing many targets reuse one <paramref name="query"/>.</summary>
+    internal static List<EvidenceContextPath> FindExecutionPaths(KnowledgeGraphQuery query, ContextRequest request) =>
+        FindPaths(query, request, CollectIncludedIds(query, request).Take(request.MaxNodes).ToList());
+
+    private static List<string> CollectIncludedIds(KnowledgeGraphQuery query, ContextRequest request)
+    {
+        var includedIds = new List<string>();
+        var seen = new HashSet<string>();
+
+        void Include(string id)
+        {
+            if (seen.Add(id))
+            {
+                includedIds.Add(id);
+            }
+        }
+
+        Include(request.TargetNodeId);
+
+        if (request.IncludeOutgoing)
+        {
+            foreach (var id in BreadthFirst(request.TargetNodeId, request.RelatedNodeDepth, forward: true, query))
+            {
+                Include(id);
+            }
+        }
+
+        if (request.IncludeIncoming)
+        {
+            foreach (var id in BreadthFirst(request.TargetNodeId, request.RelatedNodeDepth, forward: false, query))
+            {
+                Include(id);
+            }
+        }
+
+        return includedIds;
+    }
+
+    // Paths run from the target to "sink" nodes among the retrieved set — nodes with no further
+    // outgoing execution-relevant edge (Calls/ExecutesSql/Reads/Writes) — which naturally covers
+    // chains like Method -CALLS-> Method -EXECUTES_SQL-> SqlStatement -READS/WRITES-> Table.
+    private static List<EvidenceContextPath> FindPaths(KnowledgeGraphQuery query, ContextRequest request, IReadOnlyList<string> keptIds)
+    {
+        var paths = new List<EvidenceContextPath>();
+        var terminalIds = keptIds.Where(id => id != request.TargetNodeId && !query.GetOutgoing(id).Any(e => e.Kind is
+            KnowledgeEdgeKind.Calls or KnowledgeEdgeKind.ExecutesSql or KnowledgeEdgeKind.Reads or KnowledgeEdgeKind.Writes));
+
+        // One breadth-first tree answers every terminal, instead of one search per terminal.
+        var shortestPaths = query.ShortestPathsFrom(request.TargetNodeId);
+        foreach (var terminalId in terminalIds)
+        {
+            if (paths.Count >= request.MaxPaths)
+            {
+                break;
+            }
+
+            if (shortestPaths.PathTo(terminalId) is { Count: > 1 } path)
+            {
+                paths.Add(new EvidenceContextPath(path));
+            }
+        }
+
+        return paths;
+    }
+
     private static List<string> BreadthFirst(string startId, int maxDepth, bool forward, KnowledgeGraphQuery query)
     {
         var result = new List<string>();

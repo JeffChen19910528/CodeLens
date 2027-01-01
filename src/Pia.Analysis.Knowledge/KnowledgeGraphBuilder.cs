@@ -73,11 +73,11 @@ public static class KnowledgeGraphBuilder
     /// <c>samples/OrderSystem</c>) adds no node and no edge at all: today's single-scope graph shape
     /// is preserved exactly.
     /// </summary>
-    private static List<(string Directory, string ModuleId)> AddModules(
+    private static Dictionary<string, string> AddModules(
         SolutionMetadata solution, Action<KnowledgeNode> addNode, List<KnowledgeEdge> edges)
     {
         var moduleIdByProjectId = solution.Projects.ToDictionary(p => p.Id, p => ModuleNodeId(p.Id), StringComparer.Ordinal);
-        var ownerLookup = new List<(string Directory, string ModuleId)>();
+        var ownerByDirectory = new Dictionary<string, string>(StringComparer.Ordinal);
 
         foreach (var project in solution.Projects)
         {
@@ -86,7 +86,7 @@ public static class KnowledgeGraphBuilder
             edges.Add(new KnowledgeEdge(ProjectNodeId, moduleId, KnowledgeEdgeKind.Contains, Confidence.High, ResolutionStatus.Resolved, Evidence: null));
 
             var directory = DirectoryOf(project.Id);
-            ownerLookup.Add((directory, moduleId));
+            ownerByDirectory.TryAdd(directory, moduleId);
 
             foreach (var referenceId in project.ProjectReferenceIds)
             {
@@ -101,9 +101,7 @@ public static class KnowledgeGraphBuilder
             }
         }
 
-        // Longest directory prefix wins, so a file under a nested project directory resolves to the
-        // nearest enclosing project rather than an outer one.
-        return [.. ownerLookup.OrderByDescending(x => x.Directory.Length)];
+        return ownerByDirectory;
     }
 
     private static string ModuleNodeId(string projectId) => $"module:{projectId}";
@@ -115,23 +113,26 @@ public static class KnowledgeGraphBuilder
     }
 
     /// <summary>The module owning a file, by nearest-enclosing-directory match — never by namespace or naming convention (Phase 8-3 "Source of Truth"). Null when no discovered project's directory contains the file.</summary>
-    private static string? OwningModuleId(List<(string Directory, string ModuleId)> ownerLookup, string filePath)
+    private static string? OwningModuleId(Dictionary<string, string> ownerByDirectory, string filePath)
     {
-        var fileDirectory = DirectoryOf(filePath);
-        foreach (var (directory, moduleId) in ownerLookup)
+        // Walk outwards from the file's own directory, so a nested project wins over an outer one.
+        for (var directory = DirectoryOf(filePath); ; directory = DirectoryOf(directory))
         {
-            if (directory.Length == 0 || fileDirectory == directory || fileDirectory.StartsWith(directory + "/", StringComparison.Ordinal))
+            if (ownerByDirectory.TryGetValue(directory, out var moduleId))
             {
                 return moduleId;
             }
-        }
 
-        return null;
+            if (directory.Length == 0)
+            {
+                return null;
+            }
+        }
     }
 
     private static HashSet<string> AddSourceFiles(
         CodeAnalysisResult csharp, SqlAnalysisResult sql, Action<KnowledgeNode> addNode, List<KnowledgeEdge> edges,
-        List<(string Directory, string ModuleId)> moduleOwnerLookup)
+        Dictionary<string, string> moduleOwnerLookup)
     {
         var filePaths = csharp.Types.Select(t => t.Evidence.FilePath)
             .Concat(sql.Statements.Select(s => s.Evidence.FilePath))

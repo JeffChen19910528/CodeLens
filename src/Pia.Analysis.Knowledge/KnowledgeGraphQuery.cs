@@ -65,53 +65,37 @@ public sealed class KnowledgeGraphQuery
     }
 
     /// <summary>Shortest path (by edge count) from source to target, following outgoing edges only. Null if unreachable.</summary>
-    public IReadOnlyList<string>? FindPath(string sourceId, string targetId)
-    {
-        if (sourceId == targetId)
-        {
-            return [sourceId];
-        }
+    public IReadOnlyList<string>? FindPath(string sourceId, string targetId) => Search(sourceId, targetId).PathTo(targetId);
 
-        var visited = new HashSet<string> { sourceId };
+    /// <summary>Shortest paths from one source to every reachable node, computed once — use instead of repeated <see cref="FindPath"/> calls from the same source.</summary>
+    public ShortestPathTree ShortestPathsFrom(string sourceId) => Search(sourceId, stopAtId: null);
+
+    private ShortestPathTree Search(string sourceId, string? stopAtId)
+    {
         var previous = new Dictionary<string, string>();
         var queue = new Queue<string>();
         queue.Enqueue(sourceId);
 
-        while (queue.Count > 0)
+        while (queue.Count > 0 && sourceId != stopAtId)
         {
             var current = queue.Dequeue();
             foreach (var edge in GetOutgoing(current))
             {
-                if (edge.TargetId is not string next || !visited.Add(next))
+                if (edge.TargetId is not string next || next == sourceId || !previous.TryAdd(next, current))
                 {
                     continue;
                 }
 
-                previous[next] = current;
-                if (next == targetId)
+                if (next == stopAtId)
                 {
-                    return ReconstructPath(previous, sourceId, targetId);
+                    return new ShortestPathTree(sourceId, previous);
                 }
 
                 queue.Enqueue(next);
             }
         }
 
-        return null;
-    }
-
-    private static List<string> ReconstructPath(Dictionary<string, string> previous, string sourceId, string targetId)
-    {
-        var path = new List<string> { targetId };
-        var current = targetId;
-        while (current != sourceId)
-        {
-            current = previous[current];
-            path.Add(current);
-        }
-
-        path.Reverse();
-        return path;
+        return new ShortestPathTree(sourceId, previous);
     }
 
     /// <summary>All nodes reachable from <paramref name="nodeId"/> via outgoing edges, within <paramref name="maxDepth"/> hops (inclusive of the start node at depth 0).</summary>

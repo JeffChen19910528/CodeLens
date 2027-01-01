@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Pia.AI.Context;
 using Pia.Core.Models;
 
@@ -14,14 +15,15 @@ namespace Pia.AI.Reasoning;
 /// </summary>
 public static class EvidenceValidator
 {
+    private static readonly ConditionalWeakTable<EvidenceContext, ContextIndex> Indexes = [];
+
     public static bool NodeExists(EvidenceContext context, string nodeId) =>
-        context.Nodes.Any(n => n.NodeId == nodeId);
+        IndexOf(context).NodeIds.Contains(nodeId);
 
     public static bool EdgeExists(EvidenceContext context, EvidenceReference reference) =>
         reference.EdgeSourceId is not null && reference.EdgeKind is not null &&
-        context.Edges.Any(e => e.SourceId == reference.EdgeSourceId && e.TargetId == reference.EdgeTargetId && e.Kind == reference.EdgeKind);
+        IndexOf(context).Edges.Contains((reference.EdgeSourceId, reference.EdgeTargetId, reference.EdgeKind.Value));
 
-    /// <summary>True when a reference names something (node or edge) actually present in the context.</summary>
     public static bool Exists(EvidenceContext context, EvidenceReference reference) => reference switch
     {
         { NodeId: not null } => NodeExists(context, reference.NodeId),
@@ -32,8 +34,17 @@ public static class EvidenceValidator
     /// <summary>True when the edge a reference names is, in the actual graph, unresolved (<see cref="ResolutionStatus.Unresolved"/>) — i.e. citing it can never support a Confirmed relationship claim.</summary>
     public static bool ReferencesUnresolvedEdge(EvidenceContext context, EvidenceReference reference) =>
         reference.EdgeSourceId is not null && reference.EdgeKind is not null &&
-        context.Edges.Any(e => e.SourceId == reference.EdgeSourceId && e.Kind == reference.EdgeKind &&
-                                e.ResolutionStatus == ResolutionStatus.Unresolved);
+        IndexOf(context).UnresolvedEdges.Contains((reference.EdgeSourceId, reference.EdgeKind.Value));
+
+    private static ContextIndex IndexOf(EvidenceContext context) => Indexes.GetValue(context, static c => new ContextIndex(
+        c.Nodes.Select(n => n.NodeId).ToHashSet(),
+        c.Edges.Select(e => (e.SourceId, e.TargetId, e.Kind)).ToHashSet(),
+        c.Edges.Where(e => e.ResolutionStatus == ResolutionStatus.Unresolved).Select(e => (e.SourceId, e.Kind)).ToHashSet()));
+
+    private sealed record ContextIndex(
+        HashSet<string> NodeIds,
+        HashSet<(string SourceId, string? TargetId, KnowledgeEdgeKind Kind)> Edges,
+        HashSet<(string SourceId, KnowledgeEdgeKind Kind)> UnresolvedEdges);
 
     public static Conclusion Validate(CandidateConclusion candidate, EvidenceContext context)
     {
